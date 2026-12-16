@@ -304,7 +304,7 @@ function syncDraftMenu(mi){
  });
  saveDraft();
 }
-const sorted=()=>[...S.logs].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.id-b.id);
+function sorted(){return [...S.logs].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.id-b.id)}
 function prevOf(name){const l=sorted();for(let i=l.length-1;i>=0;i--){const e=l[i].exercises.find(x=>x.name===name&&x.sets.length);if(e)return{date:l[i].date,sets:e.sets}}return null}
 const fmtSets=s=>s.map(x=>x.w+'×'+x.r).join(' / ');
 const e1=(w,r)=>w>0?(r===1?w:w*(1+r/30)):0;
