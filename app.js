@@ -7,9 +7,29 @@ const dowOf=ds=>{const p=String(ds).split('-').map(Number);return new Date(p[0],
 const DOW_L=['日','月','火','水','木','金','土'];
 const _CATL=(typeof CATL!=='undefined'&&Array.isArray(CATL))?CATL:['マシン','ダンベル','バーベル','ケーブル','自重','その他'];
 const _QT_DEF=(typeof QT_DEF!=='undefined'&&QT_DEF)?QT_DEF:{'マシン':['シート位置','パッド位置','アタッチメント'],'ケーブル':['滑車位置','アタッチメント']};
-const APP_VER='p3-1';
+const APP_VER='p4-ai1';
+const AI_KEY='gymlog-ai-cfg',AI_CHAT_KEY='gymlog-ai-chat';
 const openTip=new Set(),openMemo=new Set();
 let DB,zp=null,phName='',lastFromEdit=false,forceBwOpen=false;const PH={};
+let aiModels=[],aiBusy=false,aiKeyShow=false,aiStatusMsg='';
+function loadAiCfg(){
+ try{
+  const o=JSON.parse(localStorage.getItem(AI_KEY));
+  if(o&&typeof o==='object')return Object.assign({key:'',model:'',profile:'',useData:true},o);
+ }catch(e){}
+ return {key:'',model:'',profile:'',useData:true};
+}
+function saveAiCfg(){try{localStorage.setItem(AI_KEY,JSON.stringify(aiCfg))}catch(e){toast('AI設定を保存できません')}}
+function loadAiChat(){
+ try{
+  const a=JSON.parse(localStorage.getItem(AI_CHAT_KEY));
+  if(Array.isArray(a))return a.filter(x=>x&&(x.role==='user'||x.role==='model')&&typeof x.text==='string').slice(-24);
+ }catch(e){}
+ return [];
+}
+function saveAiChat(){try{localStorage.setItem(AI_CHAT_KEY,JSON.stringify(aiChat.slice(-24)))}catch(e){}}
+let aiCfg=loadAiCfg(),aiChat=loadAiChat();
+
 function dbo(){return DB||(DB=new Promise((ok,ng)=>{const r=indexedDB.open('gymlog-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)}))}
 function tx(m,f){return dbo().then(d=>new Promise((ok,ng)=>{const t=d.transaction('p',m),q=f(t.objectStore('p'));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>ng(t.error)}))}
 const dbPut=p=>tx('readwrite',s=>s.put(p)),dbDel=id=>tx('readwrite',s=>s.delete(id)),dbClear=()=>tx('readwrite',s=>s.clear()),dbAll=()=>tx('readonly',s=>s.getAll());
@@ -32,18 +52,19 @@ function load(){
  try{
   const o=JSON.parse(localStorage.getItem(KEY));
   if(o&&Array.isArray(o.menus)&&o.menus.length&&Array.isArray(o.logs)){
-   return Object.assign(DEF(),{stretches:{},tips:{},cats:{},qtags:{},calOv:{}},o,{
+   return Object.assign(DEF(),{stretches:{},tips:{},cats:{},qtags:{},calOv:{},aiEvals:{}},o,{
     stretches:(o.stretches&&typeof o.stretches==='object')?o.stretches:{},
     tips:(o.tips&&typeof o.tips==='object')?o.tips:{},
     cats:(o.cats&&typeof o.cats==='object')?o.cats:{},
     qtags:(o.qtags&&typeof o.qtags==='object')?o.qtags:{},
     calOv:(o.calOv&&typeof o.calOv==='object')?o.calOv:{},
+    aiEvals:(o.aiEvals&&typeof o.aiEvals==='object')?o.aiEvals:{},
     bw:Array.isArray(o.bw)?o.bw:[],
     settings:normSettings(o.settings)
    });
   }
  }catch(e){}
- return Object.assign(DEF(),{stretches:{},tips:{},cats:{},qtags:{},calOv:{},settings:normSettings({})});
+ return Object.assign(DEF(),{stretches:{},tips:{},cats:{},qtags:{},calOv:{},aiEvals:{},settings:normSettings({})});
 }
 let S=load();
 function sorted(){return [...S.logs].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.id-b.id)}
@@ -225,6 +246,318 @@ function memoHist(n){
 }
 function exCount(n){let c=0;S.logs.forEach(l=>{if(l.exercises.some(e=>e.name===n))c++});return c}
 function bpIndex(n){const b=(typeof BP!=='undefined'&&BP[n])||'';const i=(typeof BPL!=='undefined'?BPL.indexOf(b):-1);return i>=0?i:99}
+
+/* ---------- Gemini AI helpers ---------- */
+function aiReady(){return !!(aiCfg.key&&aiCfg.key.trim()&&aiCfg.model&&aiCfg.model.trim())}
+function fmtAi(s){
+ let h=esc(String(s||''));
+ h=h.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+ h=h.replace(/^[\t ]*[\*\-・]\s+(.*)$/gm,'<div class="ai-li">・$1</div>');
+ h=h.replace(/^#{1,4}\s+(.*)$/gm,'<div class="ai-h">$1</div>');
+ h=h.replace(/\n{2,}/g,'<div class="ai-sp"></div>');
+ h=h.replace(/\n/g,'<br>');
+ h=h.replace(/(<\/div>)<br>/g,'$1');
+ h=h.replace(/<br>(<div class="ai-(?:li|h|sp)">)/g,'$1');
+ return h;
+}
+function aiErrText(status,raw){
+ let msg='';
+ try{const j=JSON.parse(raw);if(j&&j.error&&j.error.message)msg=j.error.message}catch(e){}
+ if(status===400)return 'リクエスト形式またはモデル名を確認してください'+(msg?'（'+msg+'）':'');
+ if(status===401||status===403)return 'APIキーが無効か権限がありません。AI Studioのキーを確認してください'+(msg?'（'+msg+'）':'');
+ if(status===404)return '指定モデルが見つかりません。「モデル一覧を取得」で選び直してください';
+ if(status===429)return '利用枠の上限（レート制限）に達しました。少し待ってから試してください';
+ return 'APIエラー('+status+')'+(msg?'：'+msg:'');
+}
+async function aiGenerate(opts){
+ if(!aiReady())throw new Error('先に「履歴・保存」タブのGemini AI設定でAPIキーとモデルを設定してください');
+ const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(aiCfg.model.trim())+':generateContent';
+ const body={contents:opts.contents,generationConfig:Object.assign({temperature:0.6,maxOutputTokens:2048},opts.gen||{})};
+ if(opts.system)body.systemInstruction={parts:[{text:opts.system}]};
+ let res;
+ try{
+  res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiCfg.key.trim()},body:JSON.stringify(body)});
+ }catch(e){
+  throw new Error('通信できませんでした。電波状況やAPIキー設定を確認してください');
+ }
+ const raw=await res.text();
+ if(!res.ok)throw new Error(aiErrText(res.status,raw));
+ let data;try{data=JSON.parse(raw)}catch(e){throw new Error('応答の解析に失敗しました')}
+ const cand=data&&data.candidates&&data.candidates[0];
+ const parts=(cand&&cand.content&&cand.content.parts)||[];
+ const text=parts.filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('').trim();
+ if(!text){
+  const reason=(cand&&cand.finishReason)||(data&&data.promptFeedback&&data.promptFeedback.blockReason)||'';
+  throw new Error('回答が空でした'+(reason?'（'+reason+'）':''));
+ }
+ return text;
+}
+function bpCounts(from){
+ const c={};
+ S.logs.filter(l=>l.date>=from).forEach(l=>l.exercises.forEach(e=>{
+  const k=(typeof BP!=='undefined'&&BP[e.name])||'その他';
+  c[k]=(c[k]||0)+e.sets.length;
+ }));
+ return c;
+}
+function buildAiContext(){
+ const t=today(),wkFrom=weekDates()[0],dd=doneDatesSet();
+ let wkDone=0;dd.forEach(x=>{if(x>=wkFrom&&x<=today())wkDone++});
+ const m4d=new Date();m4d.setDate(m4d.getDate()-27);
+ const bwk=bpCounts(wkFrom),bm4=bpCounts(fd(m4d));
+ const bwArr=S.bw||[],bwTail=bwArr.slice(-5);
+ const bwInfo=bwArr.length?{latest:bwArr[bwArr.length-1],diffFromStart:r1(bwArr[bwArr.length-1].w-bwArr[0].w),recent:bwTail}:null;
+ const exList=names().slice(0,30).map(n=>{
+  const {pts,bw}=series(n);
+  if(!pts.length)return null;
+  const lat=pts[pts.length-1],prv=pts.length>1?pts[pts.length-2]:null;
+  const bestW=Math.max(...pts.map(p=>p.max)),bestE=Math.max(...pts.map(p=>p.e1));
+  const qt=lastQtags(n);
+  return {name:n,cat:catOf(n),cnt:pts.length,bwOnly:bw,latest:lat.date+' '+fmtSets(lat.sets),prev:prv?prv.date+' '+fmtSets(prv.sets):'',bestMax:bestW,bestE1RM:bestE,lastNote:lat.memo||'',qtags:Object.keys(qt).length?qt:undefined};
+ }).filter(Boolean);
+ const recentLogs=sorted().slice(-5).reverse().map(l=>({date:l.date,menu:l.menu,vol:logVol(l),dur:l.dur||null,memo:l.memo||''}));
+ const ctx={
+  today:t+'('+DOW_L[dowOf(t)]+')',
+  gymDays:daysText(S.settings.gymDays||[1,3,5]),
+  weeklyGoal:S.settings.goal||((S.settings.gymDays||[1,3,5]).length||3),
+  thisWeekDone:wkDone,
+  nextMenu:(S.menus[S.next]||{}).name||'',
+  menus:S.menus.map((m,i)=>({no:i+1,name:m.name,sub:m.sub,exercises:m.exercises.map(e=>e.name+'['+catOf(e.name)+'] '+e.target)})),
+  bodyweight:bwInfo,
+  bodyPartSets:{thisWeek:bwk,last4Weeks:bm4},
+  exerciseSummary:exList,
+  recentSessions:recentLogs
+ };
+ if(aiCfg.profile&&aiCfg.profile.trim())ctx.userProfile=aiCfg.profile.trim();
+ return JSON.stringify(ctx);
+}
+function trimAiEvals(){
+ if(!S.aiEvals)return;
+ const keys=Object.keys(S.aiEvals).sort((a,b)=>Number(a)-Number(b));
+ while(keys.length>15){const k=keys.shift();delete S.aiEvals[k]}
+}
+function aiMount(){
+ if(!$('#aibtn')){
+  const btn=document.createElement('button');
+  btn.id='aibtn';btn.type='button';btn.dataset.a='aiopen';btn.setAttribute('aria-label','AIトレーナーに相談');
+  btn.textContent='AI相談';
+  document.body.appendChild(btn);
+ }
+ if(!$('#aimodal')){
+  const m=document.createElement('div');
+  m.id='aimodal';m.dataset.a='aiclose';m.hidden=true;
+  document.body.appendChild(m);
+ }
+}
+function renderAiModal(){
+ const root=$('#aimodal');if(!root)return;
+ const quicks=['今日のメニューを相談','停滞している種目と対策','部位バランスはどう？','次回の重量アップ候補'];
+ const ready=aiReady();
+ const msgs=aiChat.length?aiChat.map(c=>`<div class="ai-msg ${c.role==='user'?'u':'m'}">${c.role==='user'?esc(c.text).replace(/\n/g,'<br>'):fmtAi(c.text)}</div>`).join(''):`<div class="ai-empty">${ready?'筋トレのメニュー・フォーム・重量アップ・負荷配分など、何でも相談できます。':'APIキーとモデルを設定すると使えるようになります。'}</div>`;
+ const setupWarn=ready?'':`<div class="ai-warn"><p>Gemini APIキーまたはモデルが未設定です。</p><button type="button" class="mini" data-a="aigoto">設定を開く</button></div>`;
+ root.innerHTML=`<div class="ai-sheet">
+  <div class="ai-hd">
+   <div><b>AIトレーナー</b><small>${ready?esc(aiCfg.model):'未設定'}</small></div>
+   <div class="tb2" style="margin:0"><button type="button" class="mini ghost" data-a="aiclear">履歴消去</button><button type="button" class="mini ghost" data-a="aiclose">閉じる</button></div>
+  </div>
+  ${setupWarn}
+  <div class="ai-msgs" id="aiMsgs">${msgs}${aiBusy?'<div class="ai-msg m ai-wait">考え中…</div>':''}</div>
+  <div class="ai-quick">${quicks.map(q=>`<button type="button" data-a="aiquick" data-q="${esc(q)}"${aiBusy||!ready?' disabled':''}>${esc(q)}</button>`).join('')}</div>
+  <div class="ai-foot">
+   <label class="sw" style="margin:0 0 6px;font-size:12px"><input type="checkbox" id="aiUseData"${aiCfg.useData!==false?' checked':''}>アプリ内の集計データを参照して回答</label>
+   <div class="ai-inrow">
+    <textarea id="aiIn" rows="2" placeholder="質問を入力（例：ダンベルの重量を上げる目安は？）"${aiBusy?' disabled':''}></textarea>
+    <button type="button" class="ai-send" data-a="aisend"${aiBusy||!ready?' disabled':''}>送信</button>
+   </div>
+  </div>
+ </div>`;
+ const box=$('#aiMsgs');if(box)box.scrollTop=box.scrollHeight;
+}
+function aiOpen(){aiMount();const m=$('#aimodal');if(!m)return;m.hidden=false;renderAiModal()}
+function aiClose(){const m=$('#aimodal');if(m)m.hidden=true}
+async function aiSend(overrideText){
+ if(aiBusy)return;
+ if(!aiReady()){toast('先に「履歴・保存」でGemini APIキーとモデルを設定してください',3000);return}
+ const inp=$('#aiIn');
+ const text=String(overrideText!=null?overrideText:(inp?inp.value:'')).trim();
+ if(!text)return;
+ if(inp)inp.value='';
+ aiChat.push({role:'user',text:text,t:Date.now()});
+ if(aiChat.length>24)aiChat=aiChat.slice(-24);
+ saveAiChat();
+ aiBusy=true;renderAiModal();
+ const sys='あなたは日本の筋トレ記録アプリに組み込まれた専属AIパーソナルトレーナーです。ユーザーの過去の推移サマリー・部位バランス・体重・予定メニューを踏まえ、実践的で簡潔かつ丁寧な日本語で答えてください。痛みや怪我の不安がある場合は無理をさせず受診やフォーム見直しを勧めてください。'+(aiCfg.useData!==false?'\n\n【アプリ内の集計データ（JSON）】\n'+buildAiContext():'');
+ const recent=aiChat.slice(-12);
+ const contents=[];
+ recent.forEach(c=>{
+  if(!contents.length&&c.role!=='user')return;
+  if(contents.length&&contents[contents.length-1].role===c.role){
+   contents[contents.length-1].parts[0].text+='\n'+c.text;
+  }else{
+   contents.push({role:c.role,parts:[{text:c.text}]});
+  }
+ });
+ try{
+  const reply=await aiGenerate({system:sys,contents:contents,gen:{temperature:0.6,maxOutputTokens:2048}});
+  aiChat.push({role:'model',text:reply,t:Date.now()});
+  if(aiChat.length>24)aiChat=aiChat.slice(-24);
+  saveAiChat();
+ }catch(e){
+  aiChat.pop();saveAiChat();
+  toast(e.message||'送信に失敗しました',3500);
+  aiBusy=false;renderAiModal();
+  const box=$('#aiIn');if(box)box.value=text;
+  return;
+ }
+ aiBusy=false;renderAiModal();
+}
+function aiEvalContextFor(log){
+ const all=sorted();
+ const idx=all.findIndex(x=>String(x.id)===String(log.id));
+ const before=idx>=0?all.slice(0,idx):all.filter(x=>x.date<log.date||(x.date===log.date&&x.id<log.id));
+ const prevSame=before.filter(x=>x.menuIdx===log.menuIdx).pop()||null;
+ const prs=[];
+ log.exercises.forEach(e=>{
+  const hist=before.map(l=>l.exercises.find(x=>x.name===e.name&&x.sets.length)).filter(Boolean);
+  if(!hist.length)return;
+  const bw=e.sets.every(s=>s.w===0),m=s=>bw?s.r:s.w,m1=s=>bw?s.r:e1(s.w,s.r);
+  const cw=Math.max(...e.sets.map(m)),c1=Math.max(...e.sets.map(m1));
+  let pw=0,p1=0;hist.forEach(h=>h.sets.forEach(s=>{pw=Math.max(pw,m(s));p1=Math.max(p1,m1(s))}));
+  if(cw>pw||r1(c1)>r1(p1))prs.push(e.name);
+ });
+ const vol=logVol(log),pv=prevSame?logVol(prevSame):0;
+ const rpeLab=['未記録','余裕','ふつう','限界'];
+ const curEx=log.exercises.map(e=>({name:e.name,cat:catOf(e.name),sets:e.sets.map(s=>s.w+'kg×'+s.r+'('+rpeLab[s.q||0]+')'),note:e.note||''}));
+ const prevEx=prevSame?prevSame.exercises.map(e=>({name:e.name,sets:fmtSets(e.sets)})):null;
+ const wkFrom=weekDates()[0],m4d=new Date();m4d.setDate(m4d.getDate()-27);
+ const bwVal=bwAt(log.date);
+ return JSON.stringify({
+  session:{date:log.date,menu:log.menu,vol:vol,durMin:log.dur||null,kcal:log.kcal||null,memo:log.memo||'',exercises:curEx},
+  prevSameMenu:prevSame?{date:prevSame.date,vol:pv,volDiffPct:pv>0?Math.round(100*(vol-pv)/pv):null,exercises:prevEx}:null,
+  prsHit:prs,
+  bodyweightUsed:bwVal,
+  bodyPartSets:{thisWeek:bpCounts(wkFrom),last4Weeks:bpCounts(fd(m4d))},
+  nextMenu:(S.menus[S.next]||{}).name||'',
+  userProfile:(aiCfg.profile||'').trim()||undefined
+ });
+}
+async function runAiEval(logId,btn,box,isDark){
+ if(aiBusy)return;
+ if(!aiReady()){toast('先に「履歴・保存」でGemini APIキーとモデルを設定してください',3200);return}
+ const log=S.logs.find(x=>String(x.id)===String(logId));if(!log)return;
+ aiBusy=true;
+ if(btn){btn.disabled=true;btn.textContent='評価中…'}
+ if(box){box.innerHTML='<div class="ai-wait">AIが今回のトレーニングを分析中…</div>';box.hidden=false}
+ const sys='あなたは日本の筋トレアプリのコーチです。完了した1回分のトレーニングデータを分析し、スマホで読みやすく箇条書き中心で簡潔に評価してください。見出しは次の3つだけにしてください：\n1. **前回比較・良かった点**\n2. **負荷・部位バランスの所見**\n3. **次回の目標（重量・回数の目安）**';
+ const prompt='次のトレーニング結果を評価してください：\n'+aiEvalContextFor(log);
+ try{
+  const reply=await aiGenerate({system:sys,contents:[{role:'user',parts:[{text:prompt}]}],gen:{temperature:0.5,maxOutputTokens:1800}});
+  S.aiEvals=S.aiEvals||{};S.aiEvals[String(log.id)]=reply;trimAiEvals();save();
+  if(box){
+   box.innerHTML=`<div class="ai-res${isDark?' dark':''}">${fmtAi(reply)}<div class="tb2"><button type="button" class="mini" data-a="aifollow" data-id="${log.id}">続きをAIに相談</button></div></div>`;
+   box.hidden=false;
+  }
+  if(btn)btn.textContent='AIで再評価';
+ }catch(e){
+  if(box)box.innerHTML=`<div class="ai-err">${esc(e.message||'評価に失敗しました')}</div>`;
+  toast(e.message||'評価に失敗しました',3200);
+  if(btn)btn.textContent='AIで今回のトレを評価';
+ }finally{
+  aiBusy=false;if(btn)btn.disabled=false;
+ }
+}
+async function genTipFor(mi,ei,btn){
+ if(aiBusy)return;
+ if(!aiReady()){toast('先に「履歴・保存」でGemini APIキーとモデルを設定してください',3200);return}
+ const m=S.menus[mi];if(!m||!m.exercises[ei])return;
+ const ex=m.exercises[ei],nm=(ex.name||'').trim();
+ if(!nm){toast('先に種目名を入力してください');return}
+ const cat=catOf(nm),tg=ex.target||'10回×3',p=prevOf(nm),bw=bwAt(today());
+ aiBusy=true;
+ const oldTxt=btn?btn.textContent:'';
+ if(btn){btn.disabled=true;btn.textContent='生成中…'}
+ const prompt=`筋トレ種目の「重量ガイド」と「コツ・注意」を作成し、必ず次のJSON形式のみで返してください。\n{"w":"...","k":"..."}\n\n条件：\n- 種目名: ${nm}\n- 器具カテゴリ: ${cat}\n- 目安回数: ${tg}\n- 過去記録: ${p?p.date+' '+fmtSets(p.sets):'まだなし'}\n- 体重: ${bw!=null?bw+'kg':'未登録'}\n${aiCfg.profile&&aiCfg.profile.trim()?'- ユーザー前提: '+aiCfg.profile.trim()+'\n':''}- w（重量ガイド）: 種目名の下に1〜2行で表示する短い文。過去記録があればそれを踏まえ、なければ初回重量の選び方と重量アップの目安を80文字程度で書く。\n- k（コツ・注意）: フォームの意識点や怪我予防の注意を140文字程度で書く。`;
+ try{
+  const txt=await aiGenerate({contents:[{role:'user',parts:[{text:prompt}]}],gen:{responseMimeType:'application/json',temperature:0.4,maxOutputTokens:1024}});
+  let obj=null;
+  const cleaned=txt.replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();
+  try{obj=JSON.parse(cleaned)}catch(e1){
+   const mt=cleaned.match(/\{[\s\S]*\}/);
+   if(mt)try{obj=JSON.parse(mt[0])}catch(e2){}
+  }
+  if(!obj||(!obj.w&&!obj.k))throw new Error('生成結果の形式を読み取れませんでした');
+  S.tips=S.tips||{};
+  S.tips[nm]=Object.assign({},S.tips[nm]||{},obj.w?{w:String(obj.w).trim()}:{},obj.k?{k:String(obj.k).trim()}:{});
+  if(obj.w&&S.cues&&S.cues[nm]!==undefined)delete S.cues[nm];
+  save();
+  if(mi===draft.menuIdx)lastFromEdit=true;
+  const wEl=document.querySelector(`[data-m="${mi}"][data-e="${ei}"][data-f="ew"]`);
+  const kEl=document.querySelector(`[data-m="${mi}"][data-e="${ei}"][data-f="ek"]`);
+  if(wEl&&obj.w)wEl.value=String(obj.w).trim();
+  if(kEl&&obj.k)kEl.value=String(obj.k).trim();
+  toast('「'+nm+'」のガイドとコツを生成しました');
+ }catch(e){
+  toast(e.message||'生成に失敗しました',3200);
+ }finally{
+  aiBusy=false;if(btn){btn.disabled=false;btn.textContent=oldTxt}
+ }
+}
+async function aiFetchModels(){
+ const k=(aiCfg.key||'').trim();
+ if(!k){toast('先にAPIキーを入力してください');return}
+ aiStatusMsg='モデル一覧を取得中...';
+ const st=$('#aiStatus');if(st)st.textContent=aiStatusMsg;
+ try{
+  const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',{headers:{'x-goog-api-key':k}});
+  const raw=await res.text();
+  if(!res.ok)throw new Error(aiErrText(res.status,raw));
+  const data=JSON.parse(raw);
+  const list=(data.models||[])
+   .filter(m=>Array.isArray(m.supportedGenerationMethods)&&m.supportedGenerationMethods.includes('generateContent')&&/gemini/i.test(m.name||''))
+   .map(m=>({id:String(m.name).replace(/^models\//,''),label:m.displayName||String(m.name).replace(/^models\//,'')}))
+   .filter(m=>!/embedding|imagen|veo|tts|audio|live|aqa/i.test(m.id));
+  list.sort((a,b)=>{
+   const af=/flash/i.test(a.id)?0:1,bf=/flash/i.test(b.id)?0:1;
+   return (af-bf)||b.id.localeCompare(a.id);
+  });
+  aiModels=list;
+  if(!aiModels.length)throw new Error('利用できるGeminiモデルが見つかりませんでした');
+  if(!aiCfg.model||!aiModels.some(m=>m.id===aiCfg.model)){aiCfg.model=aiModels[0].id;saveAiCfg()}
+  aiStatusMsg='取得完了：'+aiModels.length+'件（現在：'+aiCfg.model+'）';
+  if(tab==='hist')renderHist();
+  toast('モデルを'+aiModels.length+'件取得しました');
+ }catch(e){
+  aiStatusMsg=e.message||'取得に失敗しました';
+  const s2=$('#aiStatus');if(s2)s2.textContent=aiStatusMsg;
+  toast(aiStatusMsg,3200);
+ }
+}
+async function aiTest(){
+ aiStatusMsg='接続テスト中...';
+ const st=$('#aiStatus');if(st)st.textContent=aiStatusMsg;
+ try{
+  const r=await aiGenerate({contents:[{role:'user',parts:[{text:'「接続OK」とだけ短く返してください。'}]}],gen:{maxOutputTokens:128,temperature:0}});
+  aiStatusMsg='成功：'+r.slice(0,40)+'（モデル：'+aiCfg.model+'）';
+  if(st)st.textContent=aiStatusMsg;
+  toast('接続成功しました');
+ }catch(e){
+  aiStatusMsg='失敗：'+(e.message||'');
+  if(st)st.textContent=aiStatusMsg;
+  toast(e.message||'接続に失敗しました',3200);
+ }
+}
+function aiCardHTML(){
+ const opts=aiModels.length?`<select id="aiModelSel" style="margin-top:4px">${aiModels.map(m=>`<option value="${esc(m.id)}"${m.id===aiCfg.model?' selected':''}>${esc(m.id)}（${esc(m.label)}）</option>`).join('')}</select>`:'';
+ return `<div class="card" id="aiCard">
+  <h3>Gemini AI設定</h3>
+  <p class="sub">Google AI Studioで発行したAPIキーを入力します。キーはこの端末の別領域（<code>localStorage</code>）だけに保存され、JSONバックアップやGitHubには含まれません。</p>
+  <label style="margin-top:8px">APIキー<div class="ai-krow"><input type="${aiKeyShow?'text':'password'}" id="aiKey" value="${esc(aiCfg.key)}" placeholder="AIza... を貼り付け" autocomplete="off" spellcheck="false"><button type="button" class="mini ghost" data-a="aikeytog">${aiKeyShow?'隠す':'表示'}</button></div></label>
+  <div class="tb2"><button type="button" class="mini" data-a="aimodels">モデル一覧を取得</button><button type="button" class="mini" data-a="aitest">接続テスト</button><button type="button" class="mini ghost" data-a="aikeydel">キー削除</button></div>
+  <label style="margin-top:8px">使用モデルID${opts}<input type="text" id="aiModel" value="${esc(aiCfg.model)}" placeholder="「モデル一覧を取得」を押すと選べます" autocomplete="off"></label>
+  <label style="margin-top:8px">自分の前提情報（任意・AIへの補足）<textarea id="aiProfile" rows="2" placeholder="例：週3回、ダンベルとマシンのみ、筋肥大と引き締め目的">${esc(aiCfg.profile||'')}</textarea></label>
+  <p class="sub" id="aiStatus">${esc(aiStatusMsg||(aiReady()?'設定済み（現在：'+aiCfg.model+'）':'未設定（キー入力 → モデル一覧を取得 → 接続テスト）'))}</p>
+ </div>`;
+}
 
 /* ---------- UI blocks ---------- */
 function glance(n){
@@ -437,7 +770,7 @@ function calHTML(){
 }
 
 function showSummary(l,prs,assumed,cmp){const z=$('#zoom');zp=null;
- z.innerHTML=`<div class="modal dark"><h2>お疲れさまでした！</h2><div class="sum" style="width:100%;grid-template-columns:1fr 1fr;margin:0"><div><b>${l.vol}</b><span>総負荷量 kg</span></div><div><b>${l.exercises.reduce((a,e)=>a+e.sets.length,0)}</b><span>セット数</span></div><div><b>${l.dur?l.dur+'分':'—'}</b><span>所要時間</span></div><div><b>約${l.kcal}</b><span>消費 kcal（目安）</span></div></div>`+(cmp?`<p>前回（同じメニュー）比 <b>${cmp.pct>0?'+':''}${cmp.pct}%</b>（${cmp.prev}→${l.vol} kg）</p>`:'')+(prs.length?`<p>🏆 自己ベスト更新：${prs.map(esc).join('、')}</p>`:'')+`<p style="font-size:12px;opacity:.8">${assumed?'体重が未登録のため60kgで計算しています。':''}消費カロリーは体重と時間からの概算です。</p><p>次回予定：${esc(S.menus[S.next].name)}</p><div class="tb" style="justify-content:center"><button type="button" data-a="zclose">閉じる</button></div></div>`;z.hidden=false}
+ z.innerHTML=`<div class="modal dark"><h2>お疲れさまでした！</h2><div class="sum" style="width:100%;grid-template-columns:1fr 1fr;margin:0"><div><b>${l.vol}</b><span>総負荷量 kg</span></div><div><b>${l.exercises.reduce((a,e)=>a+e.sets.length,0)}</b><span>セット数</span></div><div><b>${l.dur?l.dur+'分':'—'}</b><span>所要時間</span></div><div><b>約${l.kcal}</b><span>消費 kcal（目安）</span></div></div>`+(cmp?`<p>前回（同じメニュー）比 <b>${cmp.pct>0?'+':''}${cmp.pct}%</b>（${cmp.prev}→${l.vol} kg）</p>`:'')+(prs.length?`<p>🏆 自己ベスト更新：${prs.map(esc).join('、')}</p>`:'')+`<p style="font-size:12px;opacity:.8">${assumed?'体重が未登録のため60kgで計算しています。':''}消費カロリーは体重と時間からの概算です。</p><p>次回予定：${esc(S.menus[S.next].name)}</p><button type="button" class="ai-btn dark" data-a="aievl" data-id="${l.id}" data-sum="1">AIで今回のトレを評価</button><div id="aievSum" class="ai-box-wrap" hidden></div><div class="tb" style="justify-content:center"><button type="button" data-a="zclose">閉じる</button></div></div>`;z.hidden=false}
 const restFor=n=>((S.rest||{})[n])||(typeof REST_DEF!=='undefined'&&REST_DEF[n])||S.settings.rest;
 const logVol=l=>l.vol!=null?l.vol:r1(l.exercises.reduce((a,e)=>a+e.sets.reduce((b,s)=>b+s.w*s.r,0),0));
 function weekDates(){const n=new Date(),k=(n.getDay()+6)%7;return[fd(new Date(n.getFullYear(),n.getMonth(),n.getDate()-k)),fd(new Date(n.getFullYear(),n.getMonth(),n.getDate()-k+6))]}
@@ -615,8 +948,7 @@ function updChartBody(){
   return;
  }
  if(chartView==='bal'){
-  const a=weekDates()[0],t=new Date();t.setDate(t.getDate()-27);const from=balP==='week'?a:fd(t),c={};
-  S.logs.filter(l=>l.date>=from).forEach(l=>l.exercises.forEach(e=>{const k=(typeof BP!=='undefined'&&BP[e.name])||'その他';c[k]=(c[k]||0)+e.sets.length}));
+  const a=weekDates()[0],t=new Date();t.setDate(t.getDate()-27);const from=balP==='week'?a:fd(t),c=bpCounts(from);
   const keys=(typeof BPL!=='undefined'?BPL:[]).concat(c['その他']?['その他']:[]),mx=Math.max(1,...keys.map(k=>c[k]||0));
   body.innerHTML=`<div class="card">${keys.map(k=>`<div class="br"><span>${k}</span><div class="bar"><i style="width:${Math.round(100*(c[k]||0)/mx)}%"></i></div><b>${c[k]||0}</b></div>`).join('')}<p class="sub">部位ごとのセット数です。週10セット前後が一つの目安とされます。部位は初期の種目だけ自動で判定し、追加した種目は「その他」になります。</p></div>`;
   return;
@@ -667,7 +999,10 @@ function renderEdit(){
    h+=`<div class="edex">
     <div class="mr-edit"><input type="text" data-m="${mi}" data-e="${ei}" data-f="ename" value="${esc(e.name)}" placeholder="種目名"><input type="text" data-m="${mi}" data-e="${ei}" data-f="target" value="${esc(e.target)}" placeholder="10回×3"><button type="button" class="mini" data-a="edswap" data-m="${mi}" data-e="${ei}">変更</button><button type="button" class="x" data-a="delex" data-m="${mi}" data-e="${ei}" aria-label="種目削除">×</button></div>
     <div class="edsub">
-     <label class="edcat"><span>カテゴリ</span><select data-m="${mi}" data-e="${ei}" data-f="ecat">${_CATL.map(c=>`<option value="${esc(c)}"${c===cat?' selected':''}>${esc(c)}</option>`).join('')}</select></label>
+     <div class="edcat-row">
+      <label class="edcat"><span>カテゴリ</span><select data-m="${mi}" data-e="${ei}" data-f="ecat">${_CATL.map(c=>`<option value="${esc(c)}"${c===cat?' selected':''}>${esc(c)}</option>`).join('')}</select></label>
+      <button type="button" class="ai-btn sm" data-a="aigen" data-m="${mi}" data-e="${ei}">AIでガイド・コツ生成</button>
+     </div>
      <label><span>重量ガイド（種目名の下に表示）</span><textarea rows="2" data-m="${mi}" data-e="${ei}" data-f="ew" placeholder="例：10回×3完遂で次回+2.5kg">${esc(cue(e.name))}</textarea></label>
      <label><span>コツ・注意</span><textarea rows="2" data-m="${mi}" data-e="${ei}" data-f="ek" placeholder="フォームの意識点や注意点">${esc(tipOf(e.name).k||'')}</textarea></label>
     </div>
@@ -682,7 +1017,7 @@ function renderEdit(){
 /* ---------- history / backup ---------- */
 function renderHist(){
  const l=sorted().reverse();
- let h=calHTML()+`<div class="card"><h3>体重の記録</h3>${bwForm()}${bwSettingsHTML()}<p class="sub">グラフは「推移グラフ」→「体重」で見られます。iOSショートカット連携：URL末尾に <code>?save_weight=62.5</code> で自動保存、<code>?open_weight=1</code> で入力カードを開けます。</p></div><div class="card"><h3>バックアップ・書き出し</h3><p class="sub">${bkStatus()}</p>
+ let h=calHTML()+aiCardHTML()+`<div class="card"><h3>体重の記録</h3>${bwForm()}${bwSettingsHTML()}<p class="sub">グラフは「推移グラフ」→「体重」で見られます。iOSショートカット連携：URL末尾に <code>?save_weight=62.5</code> で自動保存、<code>?open_weight=1</code> で入力カードを開けます。</p></div><div class="card"><h3>バックアップ・書き出し</h3><p class="sub">${bkStatus()}</p>
  <button type="button" class="btn" data-a="expjson">JSONファイルを書き出す（写真なし）</button>
  <button type="button" class="btn" data-a="expjsonp">JSONファイルを書き出す（写真つき）</button>
  <button type="button" class="btn" data-a="cpjson">JSONをクリップボードにコピー</button>
@@ -694,11 +1029,14 @@ function renderHist(){
  ${timerCardHTML()}<div class="card"><h3>アプリ</h3><p class="sub">${esc(VER)} (${APP_VER})</p><button type="button" class="btn" data-a="reload">最新版に更新</button><p class="sub">更新されないときに押してください。記録は消えません。</p></div>
  <h2>履歴（${l.length}件）</h2>`;
  if(!l.length)h+='<div class="card empty">まだ履歴がありません。</div>';
- l.forEach(g=>{h+=`<div class="card"><div class="eh"><h3>${esc(g.date)}</h3><span class="tg">${esc(g.menu)}</span></div>${g.exercises.map(e=>{const qs=e.qtags?Object.entries(e.qtags).map(([k,v])=>k+':'+v).join(' / '):'';return `<div class="lg">${esc(e.name)}<small>${esc(fmtSets(e.sets))}</small>${qs?`<small>${esc(qs)}</small>`:''}${e.note?`<small>メモ：${esc(e.note)}</small>`:''}</div>`}).join('')}${g.vol!=null?`<p class="sub">総負荷量 ${g.vol}kg${g.dur?'・'+g.dur+'分':''}${g.kcal?'・約'+g.kcal+'kcal':''}</p>`:''}${g.memo?`<p class="sub">全体メモ：${esc(g.memo)}</p>`:''}<button type="button" class="btn d" data-a="dellog" data-id="${g.id}">この記録を削除</button></div>`});
+ l.forEach(g=>{
+  const evText=(S.aiEvals||{})[String(g.id)]||'';
+  h+=`<div class="card"><div class="eh"><h3>${esc(g.date)}</h3><span class="tg">${esc(g.menu)}</span></div>${g.exercises.map(e=>{const qs=e.qtags?Object.entries(e.qtags).map(([k,v])=>k+':'+v).join(' / '):'';return `<div class="lg">${esc(e.name)}<small>${esc(fmtSets(e.sets))}</small>${qs?`<small>${esc(qs)}</small>`:''}${e.note?`<small>メモ：${esc(e.note)}</small>`:''}</div>`}).join('')}${g.vol!=null?`<p class="sub">総負荷量 ${g.vol}kg${g.dur?'・'+g.dur+'分':''}${g.kcal?'・約'+g.kcal+'kcal':''}</p>`:''}${g.memo?`<p class="sub">全体メモ：${esc(g.memo)}</p>`:''}<div class="tb2"><button type="button" class="ai-btn sm" data-a="aievl" data-id="${g.id}">${evText?'AIで再評価':'AIで評価'}</button><button type="button" class="mini ghost" style="flex:1;height:38px" data-a="dellog" data-id="${g.id}">この記録を削除</button></div><div id="aiev_${g.id}" class="ai-box-wrap"${evText?'':' hidden'}>${evText?`<div class="ai-res">${fmtAi(evText)}<div class="tb2"><button type="button" class="mini" data-a="aifollow" data-id="${g.id}">続きをAIに相談</button></div></div>`:''}</div></div>`;
+ });
  app.innerHTML=h}
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
 const stamp=()=>today().replace(/-/g,'');
-const exportObj=()=>JSON.stringify({app:'gymlog',version:1,exported:new Date().toISOString(),menus:S.menus,next:S.next,logs:S.logs,notes:S.notes||{},cues:S.cues||{},bw:S.bw||[],rest:S.rest||{},stretches:S.stretches||{},tips:S.tips||{},cats:S.cats||{},qtags:S.qtags||{},calOv:S.calOv||{},settings:S.settings},null,1);
+const exportObj=()=>JSON.stringify({app:'gymlog',version:1,exported:new Date().toISOString(),menus:S.menus,next:S.next,logs:S.logs,notes:S.notes||{},cues:S.cues||{},bw:S.bw||[],rest:S.rest||{},stretches:S.stretches||{},tips:S.tips||{},cats:S.cats||{},qtags:S.qtags||{},calOv:S.calOv||{},aiEvals:S.aiEvals||{},settings:S.settings},null,1);
 function csv(){const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const rows=[['日付','メニュー','種目','セット','重量kg','回数/秒','推定1RM','全体メモ','きつさ','種目メモ','器具設定'].map(q).join(',')];
  sorted().forEach(l=>l.exercises.forEach(e=>{const qs=e.qtags?Object.entries(e.qtags).map(([k,v])=>k+':'+v).join(' / '):'';e.sets.forEach((s,i)=>rows.push([l.date,l.menu,e.name,i+1,s.w,s.r,r1(e1(s.w,s.r)),l.memo,['','余裕','ふつう','限界'][s.q||0],e.note||'',qs].map(q).join(',')))}));
  return '\ufeff'+rows.join('\r\n')}
@@ -707,7 +1045,7 @@ function restore(txt){
  let o;try{o=JSON.parse(txt)}catch(e){toast('JSONの形式が正しくありません');return}
  if(!o||!Array.isArray(o.menus)||!o.menus.length||!Array.isArray(o.logs)){toast('このアプリのバックアップではありません');return}
  if(!confirm('現在のデータを上書きして復元します。よろしいですか？'))return;
- S=Object.assign(DEF(),{menus:o.menus,next:Math.min(Math.max(+o.next||0,0),o.menus.length-1),logs:o.logs,notes:(o.notes&&typeof o.notes==='object')?o.notes:{},cues:(o.cues&&typeof o.cues==='object')?o.cues:{},bw:Array.isArray(o.bw)?o.bw:[],rest:(o.rest&&typeof o.rest==='object')?o.rest:{},stretches:(o.stretches&&typeof o.stretches==='object')?o.stretches:{},tips:(o.tips&&typeof o.tips==='object')?o.tips:{},cats:(o.cats&&typeof o.cats==='object')?o.cats:{},qtags:(o.qtags&&typeof o.qtags==='object')?o.qtags:{},calOv:(o.calOv&&typeof o.calOv==='object')?o.calOv:{},lastBackup:Date.now(),snooze:0,settings:normSettings(o.settings)});
+ S=Object.assign(DEF(),{menus:o.menus,next:Math.min(Math.max(+o.next||0,0),o.menus.length-1),logs:o.logs,notes:(o.notes&&typeof o.notes==='object')?o.notes:{},cues:(o.cues&&typeof o.cues==='object')?o.cues:{},bw:Array.isArray(o.bw)?o.bw:[],rest:(o.rest&&typeof o.rest==='object')?o.rest:{},stretches:(o.stretches&&typeof o.stretches==='object')?o.stretches:{},tips:(o.tips&&typeof o.tips==='object')?o.tips:{},cats:(o.cats&&typeof o.cats==='object')?o.cats:{},qtags:(o.qtags&&typeof o.qtags==='object')?o.qtags:{},calOv:(o.calOv&&typeof o.calOv==='object')?o.calOv:{},aiEvals:(o.aiEvals&&typeof o.aiEvals==='object')?o.aiEvals:{},lastBackup:Date.now(),snooze:0,settings:normSettings(o.settings)});
  save();draft=build(S.next);saveDraft();T.dur=S.settings.rest;tReset();render();toast('復元しました');if(Array.isArray(o.photos))dbClear().then(()=>Promise.all(o.photos.map(dbPut))).then(loadPhotos).then(()=>{if(tab==='rec')renderRec()}).catch(()=>toast('写真の復元に失敗しました'))}
 
 /* ---------- router / events ---------- */
@@ -767,6 +1105,19 @@ document.addEventListener('click',ev=>{
   case 'bwclose':forceBwOpen=false;S.bwDismiss=today();save();renderRec();break;
   case 'bwadd':saveBwForm();break;
   case 'bwdel':if(confirm('この体重記録を削除しますか？')){S.bw=S.bw.filter(x=>x.d!==D.d);save();tab==='chart'?updChartBody():renderHist()}break;
+  case 'aiopen':aiOpen();break;
+  case 'aiclose':if(b.id==='aimodal'&&ev.target!==b)break;aiClose();break;
+  case 'aisend':aiSend();break;
+  case 'aiquick':aiSend(D.q);break;
+  case 'aiclear':if(confirm('AIチャットの会話履歴を消去しますか？')){aiChat=[];saveAiChat();renderAiModal()}break;
+  case 'aigoto':aiClose();tab='hist';render();setTimeout(()=>{const el=$('#aiCard');if(el)el.scrollIntoView({behavior:'smooth',block:'start'})},60);break;
+  case 'aimodels':aiFetchModels();break;
+  case 'aitest':aiTest();break;
+  case 'aikeytog':aiKeyShow=!aiKeyShow;renderHist();break;
+  case 'aikeydel':if(confirm('保存したGemini APIキーを削除しますか？')){aiCfg.key='';aiModels=[];aiStatusMsg='キーを削除しました';saveAiCfg();renderHist()}break;
+  case 'aievl':{const isSum=D.sum==='1',box=isSum?$('#aievSum'):$('#aiev_'+D.id);runAiEval(D.id,b,box,isSum);break}
+  case 'aifollow':{const txt=(S.aiEvals||{})[String(D.id)];if(txt){const lg=S.logs.find(x=>String(x.id)===String(D.id));aiChat.push({role:'user',text:`${lg?lg.date+'（'+lg.menu+'）':'直近'}のトレーニング評価について続けて相談したいです。`,t:Date.now()});aiChat.push({role:'model',text:txt,t:Date.now()});if(aiChat.length>24)aiChat=aiChat.slice(-24);saveAiChat()}$('#zoom').hidden=true;aiOpen();break}
+  case 'aigen':genTipFor(mi,ei,b);break;
   case 'bknow':dl('gymlog-'+stamp()+'.json',exportObj(),'application/json');S.lastBackup=Date.now();S.snooze=0;save();render();toast('JSONを書き出しました');break;
   case 'bksnooze':S.snooze=Date.now()+3*864e5;save();renderRec();break;
   case 'addph':phName=D.n;$('#ph').click();break;
@@ -787,17 +1138,21 @@ document.addEventListener('click',ev=>{
   case 'expcsv':dl('gymlog-'+stamp()+'.csv',csv(),'text/csv;charset=utf-8');toast('CSVをダウンロードしました');break;
   case 'pickfile':$('#file').click();break;
   case 'restxt':restore($('#paste').value.trim());break;
-  case 'dellog':if(confirm('この記録を削除しますか？')){S.logs=S.logs.filter(g=>String(g.id)!==D.id);save();renderHist()}break;
+  case 'dellog':if(confirm('この記録を削除しますか？')){S.logs=S.logs.filter(g=>String(g.id)!==D.id);if(S.aiEvals)delete S.aiEvals[String(D.id)];save();renderHist()}break;
  }});
 document.addEventListener('keydown',ev=>{
  if(ev.key!=='Enter')return;
  if(ev.target.id==='bwqv'){ev.preventDefault();saveBwQuick()}
  else if(ev.target.id==='bwv'){ev.preventDefault();saveBwForm()}
+ else if(ev.target.id==='aiIn'&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();aiSend()}
 });
 document.addEventListener('input',ev=>{
  const t=ev.target,D=t.dataset;
  if(t.id==='pkQ'){pk.q=t.value;updPickerList();return}
  if(t.id==='chQ'){chartQ=t.value;updChartFilter();return}
+ if(t.id==='aiKey'){aiCfg.key=t.value.trim();saveAiCfg();return}
+ if(t.id==='aiModel'){aiCfg.model=t.value.trim();saveAiCfg();return}
+ if(t.id==='aiProfile'){aiCfg.profile=t.value;saveAiCfg();return}
  if(t.id==='date'){draft.date=t.value;saveDraft()}
  else if(t.id==='memo'){draft.memo=t.value;saveDraft()}
  else if(t.id==='tauto'){S.settings.auto=t.checked;save()}
@@ -845,6 +1200,8 @@ document.addEventListener('input',ev=>{
 document.addEventListener('change',ev=>{
  const t=ev.target,D=t.dataset;
  if(t.id==='exSel'){chartEx=t.value;updChartBody()}
+ else if(t.id==='aiModelSel'){aiCfg.model=t.value;saveAiCfg();const mi=$('#aiModel');if(mi)mi.value=t.value;aiStatusMsg='選択中のモデル：'+t.value;const st=$('#aiStatus');if(st)st.textContent=aiStatusMsg}
+ else if(t.id==='aiUseData'){aiCfg.useData=t.checked;saveAiCfg()}
  else if(t.id==='tar'){S.settings.autoRest=t.checked;save()}
  else if(t.id==='kal'){S.settings.keepAlive=t.checked;save()}
  else if(D.cat!==undefined){S.cats=S.cats||{};S.cats[D.cat]=t.value;save();render()}
@@ -865,6 +1222,7 @@ document.addEventListener('change',ev=>{
 });
 window.addEventListener('resize',()=>{if(tab==='chart')updChartBody()});
 const _urlMsg=handleUrlParams();
+aiMount();
 tShow();
 loadPhotos().then(()=>{render();if(_urlMsg)toast(_urlMsg,3500)},()=>{render();if(_urlMsg)toast(_urlMsg,3500)});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
