@@ -7,17 +7,24 @@ const dowOf=ds=>{const p=String(ds).split('-').map(Number);return new Date(p[0],
 const DOW_L=['日','月','火','水','木','金','土'];
 const _CATL=(typeof CATL!=='undefined'&&Array.isArray(CATL))?CATL:['マシン','ダンベル','バーベル','ケーブル','自重','その他'];
 const _QT_DEF=(typeof QT_DEF!=='undefined'&&QT_DEF)?QT_DEF:{'マシン':['シート位置','パッド位置','アタッチメント'],'ケーブル':['滑車位置','アタッチメント']};
-const APP_VER='p4-ai1';
+const APP_VER='p4-ai2';
 const AI_KEY='gymlog-ai-cfg',AI_CHAT_KEY='gymlog-ai-chat';
 const openTip=new Set(),openMemo=new Set();
 let DB,zp=null,phName='',lastFromEdit=false,forceBwOpen=false;const PH={};
-let aiModels=[],aiBusy=false,aiKeyShow=false,aiStatusMsg='';
+let aiModels=[],aiBusy=false,aiKeyShow=false,aiStatusMsg='',aiLastUsedModel='';
+const AI_REQ_TIMEOUT=25000;
+const AI_FALLBACK_DEFAULTS=['gemini-3.5-flash-lite','gemini-2.5-flash-lite','gemini-2.5-flash'];
+const TIP_FEWSHOT=[
+ {name:'ダンベルベンチプレス',cat:'ダンベル',target:'10回×3',w:'10回目がきつく、あと1〜2回できる重さ。最初は軽めで始め、3セットとも10回できたら次回2kg前後上げる。',k:'手首を立て、前腕を床と垂直に。下ろすときに2〜3秒かける。腰を反らしすぎない。'},
+ {name:'ラットプルダウン',cat:'マシン',target:'10回×3',w:'上体を大きく倒さず、反動を使わずに10回引ける重さ。',k:'手で引かず「肘を腰に向ける」意識で。肩をすくめない。戻すときは腕を伸ばしきって背中を伸ばす。'}
+];
+const TIP_SYS=`筋トレ記録アプリの種目ガイド作成係です。次のお手本2件と同じトーン（簡潔な常体、スマホで読みやすい短文）で、指定種目の「w（重量ガイド）」と「k（コツ・注意）」をJSON {"w":"...","k":"..."} のみで返してください。\nルール：\n- w: 種目名の下に1〜2行で表示。過去記録があればそれを踏まえて次回の目安を、なければ初回重量の選び方とアップ目安を40〜80文字程度で書く。自重種目は「重量は不要」と書く。\n- k: フォームの意識点・テンポ・怪我予防を40〜100文字程度で書く。\n\nお手本：\n${JSON.stringify(TIP_FEWSHOT)}`;
 function loadAiCfg(){
  try{
   const o=JSON.parse(localStorage.getItem(AI_KEY));
-  if(o&&typeof o==='object')return Object.assign({key:'',model:'',profile:'',useData:true},o);
+  if(o&&typeof o==='object')return Object.assign({key:'',model:'',fallback:'',profile:'',useData:true,models:[]},o,{models:Array.isArray(o.models)?o.models:[]});
  }catch(e){}
- return {key:'',model:'',profile:'',useData:true};
+ return {key:'',model:'',fallback:'',profile:'',useData:true,models:[]};
 }
 function saveAiCfg(){try{localStorage.setItem(AI_KEY,JSON.stringify(aiCfg))}catch(e){toast('AI設定を保存できません')}}
 function loadAiChat(){
@@ -29,6 +36,7 @@ function loadAiChat(){
 }
 function saveAiChat(){try{localStorage.setItem(AI_CHAT_KEY,JSON.stringify(aiChat.slice(-24)))}catch(e){}}
 let aiCfg=loadAiCfg(),aiChat=loadAiChat();
+aiModels=aiCfg.models.slice();
 
 function dbo(){return DB||(DB=new Promise((ok,ng)=>{const r=indexedDB.open('gymlog-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)}))}
 function tx(m,f){return dbo().then(d=>new Promise((ok,ng)=>{const t=d.transaction('p',m),q=f(t.objectStore('p'));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>ng(t.error)}))}
@@ -267,30 +275,99 @@ function aiErrText(status,raw){
  if(status===401||status===403)return 'APIキーが無効か権限がありません。AI Studioのキーを確認してください'+(msg?'（'+msg+'）':'');
  if(status===404)return '指定モデルが見つかりません。「モデル一覧を取得」で選び直してください';
  if(status===429)return '利用枠の上限（レート制限）に達しました。少し待ってから試してください';
+ if(status===503)return 'サーバーが混雑しています（503）。自動リトライ・代替モデル切替も失敗しました。少し待ってから試してください';
+ if(status===500||status===502||status===504)return 'サーバー側で一時的なエラーが発生しました（'+status+'）。少し待ってから試してください';
  return 'APIエラー('+status+')'+(msg?'：'+msg:'');
 }
-async function aiGenerate(opts){
- if(!aiReady())throw new Error('先に「履歴・保存」タブのGemini AI設定でAPIキーとモデルを設定してください');
- const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(aiCfg.model.trim())+':generateContent';
+const aiSleep=ms=>new Promise(r=>setTimeout(r,ms));
+function makeAiErr(message,status,retryable){
+ const e=new Error(message);
+ if(status!=null)e.status=status;
+ e.retryable=!!retryable;
+ return e;
+}
+function getAiFallbackModels(primary){
+ const out=[],seen=new Set([primary]);
+ const add=id=>{id=String(id||'').trim();if(!id||seen.has(id))return;seen.add(id);out.push(id)};
+ if(aiCfg.fallback)add(aiCfg.fallback);
+ const pool=Array.isArray(aiModels)?aiModels:[];
+ const lites=pool.filter(m=>/flash[-_]?lite/i.test(m.id)).sort((a,b)=>b.id.localeCompare(a.id));
+ const flashes=pool.filter(m=>/flash/i.test(m.id)&&!/flash[-_]?lite/i.test(m.id)).sort((a,b)=>b.id.localeCompare(a.id));
+ lites.forEach(m=>add(m.id));
+ flashes.forEach(m=>add(m.id));
+ AI_FALLBACK_DEFAULTS.forEach(add);
+ return out.slice(0,5);
+}
+async function aiFetchOnce(modelId,opts){
+ const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(modelId)+':generateContent';
  const body={contents:opts.contents,generationConfig:Object.assign({temperature:0.6,maxOutputTokens:2048},opts.gen||{})};
  if(opts.system)body.systemInstruction={parts:[{text:opts.system}]};
+ const ac=(typeof AbortController!=='undefined')?new AbortController():null;
+ const tid=ac?setTimeout(()=>ac.abort(),opts.timeout||AI_REQ_TIMEOUT):null;
  let res;
  try{
-  res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiCfg.key.trim()},body:JSON.stringify(body)});
+  const init={method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiCfg.key.trim()},body:JSON.stringify(body)};
+  if(ac)init.signal=ac.signal;
+  res=await fetch(url,init);
  }catch(e){
-  throw new Error('通信できませんでした。電波状況やAPIキー設定を確認してください');
+  if(tid)clearTimeout(tid);
+  const isAbort=e&&e.name==='AbortError';
+  throw makeAiErr(isAbort?'応答がタイムアウトしました。電波状況を確認するか少し待って試してください':'通信できませんでした。電波状況やAPIキー設定を確認してください',0,true);
  }
+ if(tid)clearTimeout(tid);
  const raw=await res.text();
- if(!res.ok)throw new Error(aiErrText(res.status,raw));
- let data;try{data=JSON.parse(raw)}catch(e){throw new Error('応答の解析に失敗しました')}
+ if(!res.ok){
+  const retryable=(res.status===503||res.status===500||res.status===502||res.status===504||res.status===429);
+  throw makeAiErr(aiErrText(res.status,raw),res.status,retryable);
+ }
+ let data;try{data=JSON.parse(raw)}catch(e){throw makeAiErr('応答の解析に失敗しました',200,false)}
  const cand=data&&data.candidates&&data.candidates[0];
  const parts=(cand&&cand.content&&cand.content.parts)||[];
  const text=parts.filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('').trim();
  if(!text){
   const reason=(cand&&cand.finishReason)||(data&&data.promptFeedback&&data.promptFeedback.blockReason)||'';
-  throw new Error('回答が空でした'+(reason?'（'+reason+'）':''));
+  throw makeAiErr('回答が空でした'+(reason?'（'+reason+'）':''),200,false);
  }
  return text;
+}
+async function aiGenerate(opts){
+ if(!aiReady())throw makeAiErr('先に「履歴・保存」タブのGemini AI設定でAPIキーとモデルを設定してください',0,false);
+ const primary=aiCfg.model.trim();
+ let lastErr=null;
+ for(let a=0;a<2;a++){
+  try{
+   const text=await aiFetchOnce(primary,opts);
+   aiLastUsedModel=primary;
+   return text;
+  }catch(e){
+   lastErr=e;
+   if(!e.retryable)throw e;
+   if(e.status===429)break;
+   if(a===0){
+    if(typeof opts.onStatus==='function')opts.onStatus('混雑中…再試行中');
+    await aiSleep(800+Math.floor(Math.random()*300));
+   }
+  }
+ }
+ const fallbacks=getAiFallbackModels(primary);
+ let fbAttempts=0;
+ for(const fb of fallbacks){
+  if(fbAttempts>=2)break;
+  if(typeof opts.onStatus==='function')opts.onStatus(fb+' に切替中…');
+  try{
+   await aiSleep(500+Math.floor(Math.random()*250));
+   const text=await aiFetchOnce(fb,opts);
+   aiLastUsedModel=fb;
+   if(!opts.quietFallbackToast)toast('混雑のため '+fb+' に自動で切り替えました',2800);
+   return text;
+  }catch(e){
+   if(e.status===404)continue;
+   lastErr=e;
+   if(!e.retryable)throw e;
+   fbAttempts++;
+  }
+ }
+ throw lastErr||makeAiErr('AIの呼び出しに失敗しました',0,false);
 }
 function bpCounts(from){
  const c={};
@@ -466,41 +543,144 @@ async function runAiEval(logId,btn,box,isDark){
   aiBusy=false;if(btn)btn.disabled=false;
  }
 }
+function hasFullTip(n){
+ const w=String(cue(n)||'').trim();
+ const k=String(tipOf(n).k||'').trim();
+ return !!(w&&k);
+}
+function missingTipIndices(mi){
+ const m=S.menus[mi];if(!m)return [];
+ const seen=new Set(),out=[];
+ m.exercises.forEach((e,ei)=>{
+  const nm=(e.name||'').trim();
+  if(!nm||seen.has(nm))return;
+  seen.add(nm);
+  if(!hasFullTip(nm))out.push(ei);
+ });
+ return out;
+}
+function updEditTipButtons(mi){
+ const m=S.menus[mi];if(!m)return;
+ m.exercises.forEach((e,ei)=>{
+  const gb=document.querySelector(`[data-a="aigen"][data-m="${mi}"][data-e="${ei}"]`);
+  if(gb&&!gb.disabled)gb.textContent=hasFullTip((e.name||'').trim())?'AIで作り直す':'AIでガイド・コツ生成';
+ });
+ const bb=document.querySelector(`[data-a="aigenbatch"][data-m="${mi}"]`);
+ if(bb&&!bb.disabled){
+  const cnt=missingTipIndices(mi).length;
+  bb.textContent=cnt?'空の種目だけAIで一括生成（残り'+cnt+'件）':'AI一括生成（すべて登録済み）';
+ }
+}
+function updEditTipUI(mi,ei){
+ const m=S.menus[mi];
+ if(m&&ei!=null&&m.exercises[ei]){
+  const nm=(m.exercises[ei].name||'').trim();
+  const wEl=document.querySelector(`[data-m="${mi}"][data-e="${ei}"][data-f="ew"]`);
+  const kEl=document.querySelector(`[data-m="${mi}"][data-e="${ei}"][data-f="ek"]`);
+  if(wEl)wEl.value=cue(nm);
+  if(kEl)kEl.value=tipOf(nm).k||'';
+ }
+ updEditTipButtons(mi);
+}
+function parseTipJson(txt){
+ let obj=null;
+ const cleaned=String(txt||'').replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();
+ try{obj=JSON.parse(cleaned)}catch(e1){
+  const mt=cleaned.match(/\{[\s\S]*\}/);
+  if(mt)try{obj=JSON.parse(mt[0])}catch(e2){}
+ }
+ if(!obj||(!String(obj.w||'').trim()&&!String(obj.k||'').trim()))throw makeAiErr('生成結果の形式を読み取れませんでした',200,false);
+ return {w:obj.w!=null?String(obj.w).trim():'',k:obj.k!=null?String(obj.k).trim():''};
+}
+async function requestTipObj(ex,onStatus){
+ const nm=(ex.name||'').trim(),cat=catOf(nm),tg=ex.target||'10回×3',p=prevOf(nm),bw=bwAt(today());
+ const userObj={name:nm,cat:cat,target:tg};
+ if(p)userObj.lastLog=p.date+' '+fmtSets(p.sets);
+ if(bw!=null)userObj.bodyweight=bw+'kg';
+ if(aiCfg.profile&&aiCfg.profile.trim())userObj.profile=aiCfg.profile.trim();
+ const prompt='次の種目のJSON {"w":"...","k":"..."} を作成してください。\n'+JSON.stringify(userObj);
+ const txt=await aiGenerate({
+  system:TIP_SYS,
+  contents:[{role:'user',parts:[{text:prompt}]}],
+  gen:{responseMimeType:'application/json',temperature:0.4,maxOutputTokens:1024},
+  onStatus:onStatus
+ });
+ return parseTipJson(txt);
+}
+function applyTipObj(nm,obj,overwrite){
+ const curW=String(cue(nm)||'').trim();
+ const curK=String(tipOf(nm).k||'').trim();
+ const patch={};
+ if(obj.w&&(overwrite||!curW))patch.w=obj.w;
+ if(obj.k&&(overwrite||!curK))patch.k=obj.k;
+ if(!Object.keys(patch).length)return false;
+ S.tips=S.tips||{};
+ S.tips[nm]=Object.assign({},S.tips[nm]||{},patch);
+ if(patch.w&&S.cues&&S.cues[nm]!==undefined)delete S.cues[nm];
+ save();
+ return true;
+}
 async function genTipFor(mi,ei,btn){
  if(aiBusy)return;
  if(!aiReady()){toast('先に「履歴・保存」でGemini APIキーとモデルを設定してください',3200);return}
  const m=S.menus[mi];if(!m||!m.exercises[ei])return;
  const ex=m.exercises[ei],nm=(ex.name||'').trim();
  if(!nm){toast('先に種目名を入力してください');return}
- const cat=catOf(nm),tg=ex.target||'10回×3',p=prevOf(nm),bw=bwAt(today());
+ const already=hasFullTip(nm);
+ if(already&&!confirm('「'+nm+'」はすでにガイド・コツが登録済みです。APIを呼んで作り直しますか？'))return;
  aiBusy=true;
- const oldTxt=btn?btn.textContent:'';
  if(btn){btn.disabled=true;btn.textContent='生成中…'}
- const prompt=`筋トレ種目の「重量ガイド」と「コツ・注意」を作成し、必ず次のJSON形式のみで返してください。\n{"w":"...","k":"..."}\n\n条件：\n- 種目名: ${nm}\n- 器具カテゴリ: ${cat}\n- 目安回数: ${tg}\n- 過去記録: ${p?p.date+' '+fmtSets(p.sets):'まだなし'}\n- 体重: ${bw!=null?bw+'kg':'未登録'}\n${aiCfg.profile&&aiCfg.profile.trim()?'- ユーザー前提: '+aiCfg.profile.trim()+'\n':''}- w（重量ガイド）: 種目名の下に1〜2行で表示する短い文。過去記録があればそれを踏まえ、なければ初回重量の選び方と重量アップの目安を80文字程度で書く。\n- k（コツ・注意）: フォームの意識点や怪我予防の注意を140文字程度で書く。`;
  try{
-  const txt=await aiGenerate({contents:[{role:'user',parts:[{text:prompt}]}],gen:{responseMimeType:'application/json',temperature:0.4,maxOutputTokens:1024}});
-  let obj=null;
-  const cleaned=txt.replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();
-  try{obj=JSON.parse(cleaned)}catch(e1){
-   const mt=cleaned.match(/\{[\s\S]*\}/);
-   if(mt)try{obj=JSON.parse(mt[0])}catch(e2){}
-  }
-  if(!obj||(!obj.w&&!obj.k))throw new Error('生成結果の形式を読み取れませんでした');
-  S.tips=S.tips||{};
-  S.tips[nm]=Object.assign({},S.tips[nm]||{},obj.w?{w:String(obj.w).trim()}:{},obj.k?{k:String(obj.k).trim()}:{});
-  if(obj.w&&S.cues&&S.cues[nm]!==undefined)delete S.cues[nm];
-  save();
+  const obj=await requestTipObj(ex,msg=>{if(btn)btn.textContent=msg});
+  applyTipObj(nm,obj,already);
   if(mi===draft.menuIdx)lastFromEdit=true;
-  const wEl=document.querySelector(`[data-m="${mi}"][data-e="${ei}"][data-f="ew"]`);
-  const kEl=document.querySelector(`[data-m="${mi}"][data-e="${ei}"][data-f="ek"]`);
-  if(wEl&&obj.w)wEl.value=String(obj.w).trim();
-  if(kEl&&obj.k)kEl.value=String(obj.k).trim();
-  toast('「'+nm+'」のガイドとコツを生成しました');
+  toast('「'+nm+'」のガイドとコツを'+(already?'作り直しました':'生成しました'));
  }catch(e){
   toast(e.message||'生成に失敗しました',3200);
  }finally{
-  aiBusy=false;if(btn){btn.disabled=false;btn.textContent=oldTxt}
+  aiBusy=false;
+  if(btn)btn.disabled=false;
+  updEditTipUI(mi,ei);
+  m.exercises.forEach((x,i)=>{if(i!==ei&&(x.name||'').trim()===nm)updEditTipUI(mi,i)});
  }
+}
+async function genTipsBatch(mi,btn){
+ if(aiBusy)return;
+ if(!aiReady()){toast('先に「履歴・保存」でGemini APIキーとモデルを設定してください',3200);return}
+ const m=S.menus[mi];if(!m)return;
+ const targets=missingTipIndices(mi);
+ if(!targets.length){toast('空の種目はありません（作り直す場合は各行の「AIで作り直す」を押してください）',3000);return}
+ if(!confirm('未入力の '+targets.length+' 種目のガイド・コツをAIで一括生成しますか？\n（登録済みの種目はスキップします）'))return;
+ aiBusy=true;
+ if(btn)btn.disabled=true;
+ let ok=0,ng=0,aborted='';
+ try{
+  for(let i=0;i<targets.length;i++){
+   const ei=targets[i],ex=m.exercises[ei],nm=(ex.name||'').trim();
+   if(!nm||hasFullTip(nm))continue;
+   if(btn)btn.textContent=`生成中 ${i+1}/${targets.length}：${nm.slice(0,10)}`;
+   try{
+    const obj=await requestTipObj(ex,msg=>{if(btn)btn.textContent=`${i+1}/${targets.length} ${msg}`});
+    if(applyTipObj(nm,obj,false)){
+     ok++;
+     if(mi===draft.menuIdx)lastFromEdit=true;
+    }
+    updEditTipUI(mi,ei);
+    m.exercises.forEach((x,j)=>{if(j!==ei&&(x.name||'').trim()===nm)updEditTipUI(mi,j)});
+   }catch(e){
+    ng++;
+    if(e.status===400||e.status===401||e.status===403){aborted=e.message||'API設定を確認してください';break}
+    if(e.status===404){aborted=e.message||'モデルが見つかりません';break}
+   }
+   if(i<targets.length-1)await aiSleep(450);
+  }
+ }finally{
+  aiBusy=false;
+  if(btn)btn.disabled=false;
+  updEditTipButtons(mi);
+ }
+ if(aborted)toast(`中断（完了${ok}件）：${aborted}`,3600);
+ else toast(`一括生成完了：${ok}件生成`+(ng?` / ${ng}件失敗`:''),3200);
 }
 async function aiFetchModels(){
  const k=(aiCfg.key||'').trim();
@@ -517,12 +697,14 @@ async function aiFetchModels(){
    .map(m=>({id:String(m.name).replace(/^models\//,''),label:m.displayName||String(m.name).replace(/^models\//,'')}))
    .filter(m=>!/embedding|imagen|veo|tts|audio|live|aqa/i.test(m.id));
   list.sort((a,b)=>{
-   const af=/flash/i.test(a.id)?0:1,bf=/flash/i.test(b.id)?0:1;
-   return (af-bf)||b.id.localeCompare(a.id);
+   const rank=id=>/flash[-_]?lite/i.test(id)?1:(/flash/i.test(id)?0:2);
+   return (rank(a.id)-rank(b.id))||b.id.localeCompare(a.id);
   });
   aiModels=list;
   if(!aiModels.length)throw new Error('利用できるGeminiモデルが見つかりませんでした');
-  if(!aiCfg.model||!aiModels.some(m=>m.id===aiCfg.model)){aiCfg.model=aiModels[0].id;saveAiCfg()}
+  aiCfg.models=aiModels.slice(0,30);
+  if(!aiCfg.model||!aiModels.some(m=>m.id===aiCfg.model))aiCfg.model=aiModels[0].id;
+  saveAiCfg();
   aiStatusMsg='取得完了：'+aiModels.length+'件（現在：'+aiCfg.model+'）';
   if(tab==='hist')renderHist();
   toast('モデルを'+aiModels.length+'件取得しました');
@@ -536,8 +718,9 @@ async function aiTest(){
  aiStatusMsg='接続テスト中...';
  const st=$('#aiStatus');if(st)st.textContent=aiStatusMsg;
  try{
-  const r=await aiGenerate({contents:[{role:'user',parts:[{text:'「接続OK」とだけ短く返してください。'}]}],gen:{maxOutputTokens:128,temperature:0}});
-  aiStatusMsg='成功：'+r.slice(0,40)+'（モデル：'+aiCfg.model+'）';
+  const r=await aiGenerate({contents:[{role:'user',parts:[{text:'「接続OK」とだけ短く返してください。'}]}],gen:{maxOutputTokens:128,temperature:0},onStatus:msg=>{if(st)st.textContent=msg}});
+  const used=aiLastUsedModel||aiCfg.model;
+  aiStatusMsg='成功：'+r.slice(0,40)+'（使用：'+used+(used!==aiCfg.model?' ← 混雑のため自動切替':'')+'）';
   if(st)st.textContent=aiStatusMsg;
   toast('接続成功しました');
  }catch(e){
@@ -554,6 +737,7 @@ function aiCardHTML(){
   <label style="margin-top:8px">APIキー<div class="ai-krow"><input type="${aiKeyShow?'text':'password'}" id="aiKey" value="${esc(aiCfg.key)}" placeholder="AIza... を貼り付け" autocomplete="off" spellcheck="false"><button type="button" class="mini ghost" data-a="aikeytog">${aiKeyShow?'隠す':'表示'}</button></div></label>
   <div class="tb2"><button type="button" class="mini" data-a="aimodels">モデル一覧を取得</button><button type="button" class="mini" data-a="aitest">接続テスト</button><button type="button" class="mini ghost" data-a="aikeydel">キー削除</button></div>
   <label style="margin-top:8px">使用モデルID${opts}<input type="text" id="aiModel" value="${esc(aiCfg.model)}" placeholder="「モデル一覧を取得」を押すと選べます" autocomplete="off"></label>
+  <label style="margin-top:8px">混雑時の予備モデルID（任意・空欄で軽量モデルに自動切替）<input type="text" id="aiFallback" value="${esc(aiCfg.fallback||'')}" placeholder="例：gemini-3.5-flash-lite（空欄なら自動選択）" autocomplete="off"></label>
   <label style="margin-top:8px">自分の前提情報（任意・AIへの補足）<textarea id="aiProfile" rows="2" placeholder="例：週3回、ダンベルとマシンのみ、筋肥大と引き締め目的">${esc(aiCfg.profile||'')}</textarea></label>
   <p class="sub" id="aiStatus">${esc(aiStatusMsg||(aiReady()?'設定済み（現在：'+aiCfg.model+'）':'未設定（キー入力 → モデル一覧を取得 → 接続テスト）'))}</p>
  </div>`;
@@ -994,14 +1178,16 @@ function renderEdit(){
    <label style="margin-top:8px">ウォームアップ（1行に1項目）<textarea rows="4" data-m="${mi}" data-f="wu" placeholder="1行に1つ入力">${esc(strLines(mi,'wu').join('\n'))}</textarea></label>
    <label style="margin-top:8px">クールダウン（1行に1項目）<textarea rows="5" data-m="${mi}" data-f="cd" placeholder="1行に1つ入力">${esc(strLines(mi,'cd').join('\n'))}</textarea></label>
    <div style="margin-top:12px;font-size:13px;color:var(--mut);font-weight:600">種目リスト（名前 / 目安 / カテゴリ / 重量ガイド / コツ）</div>`;
+  const missCnt=missingTipIndices(mi).length;
+  h+=`<div class="tb2" style="margin:6px 0 8px"><button type="button" class="ai-btn sm" data-a="aigenbatch" data-m="${mi}">${missCnt?'空の種目だけAIで一括生成（残り'+missCnt+'件）':'AI一括生成（すべて登録済み）'}</button></div>`;
   m.exercises.forEach((e,ei)=>{
-   const cat=catOf(e.name);
+   const cat=catOf(e.name),hasTip=hasFullTip((e.name||'').trim());
    h+=`<div class="edex">
     <div class="mr-edit"><input type="text" data-m="${mi}" data-e="${ei}" data-f="ename" value="${esc(e.name)}" placeholder="種目名"><input type="text" data-m="${mi}" data-e="${ei}" data-f="target" value="${esc(e.target)}" placeholder="10回×3"><button type="button" class="mini" data-a="edswap" data-m="${mi}" data-e="${ei}">変更</button><button type="button" class="x" data-a="delex" data-m="${mi}" data-e="${ei}" aria-label="種目削除">×</button></div>
     <div class="edsub">
      <div class="edcat-row">
       <label class="edcat"><span>カテゴリ</span><select data-m="${mi}" data-e="${ei}" data-f="ecat">${_CATL.map(c=>`<option value="${esc(c)}"${c===cat?' selected':''}>${esc(c)}</option>`).join('')}</select></label>
-      <button type="button" class="ai-btn sm" data-a="aigen" data-m="${mi}" data-e="${ei}">AIでガイド・コツ生成</button>
+      <button type="button" class="ai-btn sm" data-a="aigen" data-m="${mi}" data-e="${ei}">${hasTip?'AIで作り直す':'AIでガイド・コツ生成'}</button>
      </div>
      <label><span>重量ガイド（種目名の下に表示）</span><textarea rows="2" data-m="${mi}" data-e="${ei}" data-f="ew" placeholder="例：10回×3完遂で次回+2.5kg">${esc(cue(e.name))}</textarea></label>
      <label><span>コツ・注意</span><textarea rows="2" data-m="${mi}" data-e="${ei}" data-f="ek" placeholder="フォームの意識点や注意点">${esc(tipOf(e.name).k||'')}</textarea></label>
@@ -1114,10 +1300,11 @@ document.addEventListener('click',ev=>{
   case 'aimodels':aiFetchModels();break;
   case 'aitest':aiTest();break;
   case 'aikeytog':aiKeyShow=!aiKeyShow;renderHist();break;
-  case 'aikeydel':if(confirm('保存したGemini APIキーを削除しますか？')){aiCfg.key='';aiModels=[];aiStatusMsg='キーを削除しました';saveAiCfg();renderHist()}break;
+  case 'aikeydel':if(confirm('保存したGemini APIキーを削除しますか？')){aiCfg.key='';aiCfg.models=[];aiModels=[];aiStatusMsg='キーを削除しました';saveAiCfg();renderHist()}break;
   case 'aievl':{const isSum=D.sum==='1',box=isSum?$('#aievSum'):$('#aiev_'+D.id);runAiEval(D.id,b,box,isSum);break}
   case 'aifollow':{const txt=(S.aiEvals||{})[String(D.id)];if(txt){const lg=S.logs.find(x=>String(x.id)===String(D.id));aiChat.push({role:'user',text:`${lg?lg.date+'（'+lg.menu+'）':'直近'}のトレーニング評価について続けて相談したいです。`,t:Date.now()});aiChat.push({role:'model',text:txt,t:Date.now()});if(aiChat.length>24)aiChat=aiChat.slice(-24);saveAiChat()}$('#zoom').hidden=true;aiOpen();break}
   case 'aigen':genTipFor(mi,ei,b);break;
+  case 'aigenbatch':genTipsBatch(mi,b);break;
   case 'bknow':dl('gymlog-'+stamp()+'.json',exportObj(),'application/json');S.lastBackup=Date.now();S.snooze=0;save();render();toast('JSONを書き出しました');break;
   case 'bksnooze':S.snooze=Date.now()+3*864e5;save();renderRec();break;
   case 'addph':phName=D.n;$('#ph').click();break;
@@ -1152,6 +1339,7 @@ document.addEventListener('input',ev=>{
  if(t.id==='chQ'){chartQ=t.value;updChartFilter();return}
  if(t.id==='aiKey'){aiCfg.key=t.value.trim();saveAiCfg();return}
  if(t.id==='aiModel'){aiCfg.model=t.value.trim();saveAiCfg();return}
+ if(t.id==='aiFallback'){aiCfg.fallback=t.value.trim();saveAiCfg();return}
  if(t.id==='aiProfile'){aiCfg.profile=t.value;saveAiCfg();return}
  if(t.id==='date'){draft.date=t.value;saveDraft()}
  else if(t.id==='memo'){draft.memo=t.value;saveDraft()}
@@ -1164,15 +1352,17 @@ document.addEventListener('input',ev=>{
    S.stretches=S.stretches||{};
    S.stretches[mIdx]=Object.assign({wu:strLines(mIdx,'wu').slice(),cd:strLines(mIdx,'cd').slice()},S.stretches[mIdx]||{});
    S.stretches[mIdx][D.f]=t.value.split('\n').map(x=>x.trim()).filter(Boolean);
-  }else if(D.f==='ename'){m.exercises[+D.e].name=t.value}
+  }else if(D.f==='ename'){m.exercises[+D.e].name=t.value;save();updEditTipButtons(mIdx);return}
   else if(D.f==='target'){m.exercises[+D.e].target=t.value}
   else if(D.f==='ew'){
    const nm=m.exercises[+D.e].name;
    S.tips=S.tips||{};S.tips[nm]=Object.assign({},S.tips[nm]||{},{w:t.value});
    if(S.cues&&S.cues[nm]!==undefined)delete S.cues[nm];
+   save();updEditTipButtons(mIdx);return;
   }else if(D.f==='ek'){
    const nm=m.exercises[+D.e].name;
    S.tips=S.tips||{};S.tips[nm]=Object.assign({},S.tips[nm]||{},{k:t.value});
+   save();updEditTipButtons(mIdx);return;
   }
   save();
  }
