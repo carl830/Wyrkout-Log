@@ -68,6 +68,52 @@ h2{margin:4px 2px 10px;font-size:19px}
 .set.done input{border-color:var(--ok)}
 .x{font-size:20px;color:var(--mut);height:44px}
 .add{width:100%;height:40px;border-radius:10px;border:1px dashed var(--line);color:var(--acc);font-weight:600}
+h3 .info{margin-left:6px;height:26px;padding:0 10px;border-radius:13px;background:var(--accs);color:var(--acc);font-size:12px;font-weight:700;vertical-align:2px}
+.tip{margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:14px}
+.tip[hidden]{display:none}
+.tip dl{margin:0 0 8px}
+.tip dt{font-weight:700;font-size:12px;color:var(--acc);margin-top:8px}
+.tip dd{margin:2px 0 0;line-height:1.55}
+.tip small{display:block;color:var(--mut);font-size:12px;margin-bottom:6px}
+.tip textarea{background:var(--card)}
+.sug{margin:8px 0;padding:8px 10px;border-radius:10px;background:var(--accs);color:var(--acc);font-size:13px;font-weight:700}
+.live{font-size:15px;padding:10px 14px}
+.live small{display:block;color:var(--mut);font-size:11px;margin-top:2px;font-weight:400}
+.card.warn{border-color:var(--warn)}
+.tb2{display:flex;gap:8px;margin-top:8px}
+button.sn{width:24px;height:24px;border-radius:50%;padding:0;font-size:12px;border:1px solid var(--line);justify-self:center}
+.sn.q1{background:var(--ok);color:#fff;border-color:var(--ok)}
+.sn.q2{background:#e8a317;color:#fff;border-color:#e8a317}
+.sn.q3{background:var(--warn);color:#fff;border-color:var(--warn)}
+details.card summary{font-weight:700}
+.st{margin:8px 0 0;padding-left:20px;font-size:14px}
+.st li{margin-bottom:4px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:8px;text-align:center}
+.cal b{font-size:11px;color:var(--mut);font-weight:400}
+.cal i{display:block}
+.cd{height:42px;border-radius:8px;font-size:14px;border:2px solid transparent;position:relative}
+.cd.has{background:var(--accs);font-weight:700}
+.cd.td{border-color:var(--line)}
+.cd.sel{border-color:var(--acc)}
+.cd s{display:block;text-decoration:none;font-size:9px;line-height:1;color:var(--acc)}
+.mr2{display:grid;grid-template-columns:1.3fr 1fr auto;gap:6px;align-items:center;margin-top:8px}
+.mr2 input{margin:0}
+.pick{width:100%;max-height:60vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.pick button{background:var(--card);border-radius:10px;padding:10px 12px;text-align:left;font-weight:600}
+.pick small{display:block;color:var(--mut);font-weight:400;font-size:12px}
+#fab{position:fixed;right:12px;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:15;display:flex;flex-direction:column;gap:8px}
+#fab button{width:42px;height:42px;border-radius:50%;background:var(--card);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.18);font-size:18px;color:var(--acc);transition:opacity .2s}
+#fab button.off{opacity:0;pointer-events:none}
+.cue{margin:8px 0 0;font-size:13px;font-weight:600;line-height:1.5}
+.thumbs{display:flex;gap:8px;overflow-x:auto;margin:8px 0;padding-bottom:2px}
+.ti{flex:none;width:76px;display:flex;flex-direction:column;gap:2px}
+.ti span{font-size:10px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th{flex:none;width:76px;height:76px;border-radius:10px;object-fit:cover;border:1px solid var(--line);background:var(--bg)}
+.th.add{color:var(--acc);font-size:28px;font-weight:300}
+#zoom{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.93);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}
+#zoom[hidden]{display:none}
+#zoom img{max-width:100%;max-height:66vh;border-radius:12px}
+#zoom p{color:#fff;margin:0;text-align:center;min-height:1.5em}
 .big{width:100%;height:56px;border-radius:16px;background:var(--ok);color:#fff;font-size:18px;font-weight:700}
 .btn{display:block;width:100%;height:46px;border-radius:12px;background:var(--accs);color:var(--acc);font-weight:700;margin-top:8px}
 .btn.d{background:none;border:1px solid var(--line);color:var(--warn)}
@@ -106,7 +152,10 @@ textarea{resize:vertical}
   <button data-a="tab" data-t="edit"><b>☰</b>メニュー編集</button>
   <button data-a="tab" data-t="hist"><b>⏱</b>履歴・保存</button>
 </nav>
+<div id="fab"><button id="fu" data-a="gotop" aria-label="ページの先頭へ">↑</button><button id="fd" data-a="gobot" aria-label="ページの末尾へ">↓</button></div>
 <div id="toast"></div>
+<input type="file" id="ph" accept="image/*" hidden>
+<div id="zoom" data-a="zclose" hidden></div>
 <script>
 const $=s=>document.querySelector(s),app=$('#app');
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -119,7 +168,82 @@ const DEF=()=>({menus:[
  {name:'下半身 A',sub:'前もも・お尻・内転筋',exercises:[X('レッグプレス','10〜12回×3'),X('レッグエクステンション','12回×3'),X('ヒップアダクション','12〜15回×3'),X('ヒップアブダクション','12〜15回×3')]},
  {name:'上半身 B',sub:'インクライン・背中・腕・腹筋',exercises:[X('インクラインダンベルプレス','10回×3'),X('ラットプルダウン（ナロー）','10回×3'),X('ダンベルショルダープレス','10回×3'),X('ダンベルアームカール','12回×3'),X('アブドミナルクランチ','15回×3')]},
  {name:'下半身 B',sub:'裏もも・お尻・体幹',exercises:[X('ダンベルルーマニアンデッドリフト','10回×3'),X('シーテッドレッグカール','12回×3'),X('レッグプレス（ワイド/高め）','10〜12回×3'),X('プランク','45〜60秒×3')]}
-],next:0,logs:[],settings:{auto:true,rest:90}});
+],next:0,logs:[],notes:{},cues:{},lastBackup:0,snooze:0,bw:[],settings:{auto:true,rest:90}});
+const TIPS={
+'ダンベルベンチプレス':{g:'フラットベンチ＋ダンベル（ペア）',h:'ベンチに仰向けになり、肩甲骨を寄せて胸を張る。ダンベルを胸の横で構え、肘は体から45度ほど開いて、胸の高さまで下ろしてから押し上げる。',w:'10回目がきつく、あと1〜2回できる重さ。最初は軽めで始め、3セットとも10回できたら次回2kg前後上げる。',k:'手首を立て、前腕を床と垂直に。下ろすときに2〜3秒かける。腰を反らしすぎない。'},
+'ラットプルダウン':{g:'ラットプルダウンマシン（太ももパッドを調整）',h:'太ももをパッドで固定し、バーを肩幅より広めに握る。胸を軽く張り、肘を下に引くようにバーを鎖骨のあたりまで下ろす。ゆっくり戻す。',w:'上体を大きく倒さず、反動を使わずに10回引ける重さ。',k:'手で引かず「肘を腰に向ける」意識で。肩をすくめない。戻すときは腕を伸ばしきって背中を伸ばす。'},
+'ダンベルワンハンドロウ':{g:'ダンベル＋ベンチ（片手と片膝を乗せる）',h:'片手と同じ側の膝をベンチに置き、背中を床と平行にする。ダンベルを腰の横へ肘で引き上げ、ゆっくり下ろす。左右同じ回数行う。',w:'体がねじれず10回引ける重さ。左右で差があれば弱い側に合わせる。',k:'肘は体に沿わせて後ろへ。上半身を回さない。首は背骨と一直線に。'},
+'ダンベルサイドレイズ':{g:'軽めのダンベル（ペア）',h:'肘を軽く曲げて立ち、肘が先に動くイメージで肩の高さまで横に上げる。ゆっくり下ろす。',w:'肩は小さな筋肉なので軽めに。反動なしで12〜15回できる重さ。重すぎると首や肩が力んでしまう。',k:'肩をすくめない。肩より高く上げない。下ろすときも力を抜かない。'},
+'プランク':{g:'マットのみ',h:'肘を肩の真下につき、頭からかかとまで一直線にする。お腹とお尻に力を入れ、秒数をキープする。',w:'重量は不要。kg欄は空欄のままで、秒数を「回」欄に入力する。まずはフォームを崩さず45〜60秒保てる長さを目安に。',k:'腰が反る・お尻が上がるのはNG。呼吸は止めない。きついときは膝つきから。'},
+'レッグプレス':{g:'レッグプレスマシン',h:'背もたれに腰とお尻をつけ、足は肩幅で足板の中央に置く。膝を伸ばしきる手前まで押し、ゆっくり曲げる。',w:'10〜12回できて、膝が内側に入らない重さ。最初は軽めで可動域を確かめる。',k:'膝を伸ばしきってロックしない。お尻が浮くほど深く曲げない。膝とつま先の向きをそろえる。'},
+'レッグエクステンション':{g:'レッグエクステンションマシン（背もたれ・すねパッドを調整）',h:'膝の位置をマシンの回転軸に合わせ、パッドを足首の少し上に当てる。膝を伸ばしきり、ゆっくり戻す。',w:'反動を使わず12回できる重さ。膝に負担がかかるので軽めから。',k:'伸ばした位置で1秒止める。戻すときも力を抜かない。膝に痛みが出たら中止。'},
+'ヒップアダクション':{g:'アダクションマシン（内もも）',h:'座って脚を開いた状態でパッドを内ももに当て、背すじを伸ばす。脚を閉じてから、ゆっくり開く。',w:'12〜15回できて、開くときも耐えられる重さ。開く幅は痛くない範囲にする。',k:'閉じた位置で1秒止める。戻すときに勢いをつけない。上体は倒さない。'},
+'ヒップアブダクション':{g:'アブダクションマシン（お尻の外側）',h:'座ってパッドを膝の外側に当て、背もたれに背中をつける。脚を外に開き、ゆっくり戻す。',w:'12〜15回できて、上体が左右に揺れない重さ。',k:'お尻の横が効く意識で。少し前かがみにするとお尻に入りやすい。'},
+'インクラインダンベルプレス':{g:'角度つきベンチ（30度前後）＋ダンベル',h:'ベンチを30度前後に設定し、肩甲骨を寄せる。胸の上部に向けてダンベルを押し上げ、ゆっくり下ろす。',w:'フラットのダンベルプレスより軽めから。10回できて、あと1〜2回余る重さ。',k:'角度を上げすぎると肩の運動になる。肘は開きすぎない。'},
+'ラットプルダウン（ナロー）':{g:'ラットプルダウンマシン＋ナローグリップ（Vバーなど）',h:'手のひらを向かい合わせにして持つ。胸を張り、肘を体の横に沿わせて引き下ろす。',w:'ワイドより軽めで、10回引ける重さ。',k:'バーを胸の上部へ。体を反らせすぎない。肩をすくめない。'},
+'ダンベルショルダープレス':{g:'背もたれつきベンチ＋ダンベル（座位）',h:'背もたれを立てて座り、ダンベルを耳の横で構える。真上に押し上げ、耳の高さまでゆっくり下ろす。',w:'ベンチプレスより軽め。腰を反らさず10回できる重さ。',k:'腰を反らさない。上で肘を伸ばしきりすぎない。'},
+'ダンベルアームカール':{g:'ダンベル（ペア）',h:'立って肘を体の横に固定し、ダンベルを巻き上げる。ゆっくり下ろす。',w:'肘が動かず、上体を振らずに12回できる重さ。',k:'反動を使わない。下ろすときは腕を伸ばしきる。手首を曲げない。'},
+'アブドミナルクランチ':{g:'アブドミナルマシン、またはマット',h:'背中を丸め、おへそをのぞき込むように上体を丸める。ゆっくり戻す。マットの場合は手を胸か耳の横に置く。',w:'マシンなら15回できてきつい重さ。マットなら自重で行う。',k:'起き上がるのではなく「丸める」。首を引っぱらない。息を吐きながら丸める。'},
+'ダンベルルーマニアンデッドリフト':{g:'ダンベル（ペア）',h:'足は腰幅で、膝を軽く曲げたまま背中をまっすぐに保つ。お尻を後ろへ引きながら、ダンベルを脚に沿わせてすねの中ほどまで下ろし、立ち上がる。',w:'腰が丸まらず10回できる重さ。もも裏が伸びる感覚で止められる重さから、軽めに始める。',k:'腰ではなくお尻を後ろに引く。背中を丸めない。ダンベルを体から離さない。腰に痛みが出たら中止。'},
+'シーテッドレッグカール':{g:'シーテッドレッグカールマシン',h:'膝の位置を回転軸に合わせ、パッドを足首の上に当てる。かかとをお尻に近づけるように曲げ、ゆっくり戻す。',w:'反動なしで12回できる重さ。上体が浮かない範囲で。',k:'曲げた位置で1秒止める。戻すときはゆっくり。お尻を座面につけておく。'},
+'レッグプレス（ワイド/高め）':{g:'レッグプレスマシン',h:'足を肩幅より広く、足板の高め（上のほう）に置く。つま先は少し外向きにし、膝とつま先の向きをそろえてゆっくり曲げ伸ばす。',w:'通常のレッグプレスより軽めから。10〜12回できる重さ。',k:'お尻ともも裏に効かせる種目。深く曲げすぎない。お尻を背もたれから浮かせない。'}
+};
+const openTip=new Set();
+let DB,zp=null,phName='';const PH={};
+function dbo(){return DB||(DB=new Promise((ok,ng)=>{const r=indexedDB.open('gymlog-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)}))}
+function tx(m,f){return dbo().then(d=>new Promise((ok,ng)=>{const t=d.transaction('p',m),q=f(t.objectStore('p'));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>ng(t.error)}))}
+const dbPut=p=>tx('readwrite',s=>s.put(p)),dbDel=id=>tx('readwrite',s=>s.delete(id)),dbClear=()=>tx('readwrite',s=>s.clear()),dbAll=()=>tx('readonly',s=>s.getAll());
+async function loadPhotos(){try{const a=await dbAll();for(const k in PH)delete PH[k];(a||[]).sort((x,y)=>x.t-y.t).forEach(p=>(PH[p.name]=PH[p.name]||[]).push(p))}catch(e){}}
+function shrink(f){return new Promise((ok,ng)=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const k=Math.min(1,640/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.75))};im.onerror=()=>ng();im.src=u})}
+const cue=n=>((S.cues||{})[n])||(((TIPS[n]||{}).k||'').split('。')[0]);
+function glance(n){const q=cue(n),ps=PH[n]||[];
+ return (q?`<p class="cue">${esc(q)}</p>`:'')+`<div class="thumbs">${ps.map(p=>`<div class="ti"><img class="th" src="${p.data}" alt="" data-a="zoom" data-n="${esc(n)}" data-id="${p.id}"><span>${esc(p.cap||'')}</span></div>`).join('')}<button class="th add" data-a="addph" data-n="${esc(n)}" aria-label="写真を追加">＋</button></div>`}
+function showZoom(n,id){zp=(PH[n]||[]).find(p=>p.id===id);if(!zp)return;const z=$('#zoom');z.innerHTML=`<img src="${zp.data}" alt=""><p>${esc(zp.cap||'')}</p><div class="tb"><button data-a="zcap">説明を編集</button><button data-a="zdel">削除</button><button data-a="zclose">閉じる</button></div>`;z.hidden=false}
+const STR=[
+{wu:['クロストレーナー（またはバイク）：5分。会話できる軽さで、腕も動かして体を温める','腕回し・肩回し：前後に各10回','キャット＆カウ（四つ這いで背中を丸める・反らす）：10回','壁に手をついた軽い腕立て：10回','ごく軽いダンベルでサイドレイズ：15回（本番前の準備）'],cd:['胸（壁に手をつき、体を反対側にひねる）：左右各30秒','背中（柱をつかんでお尻を後ろに引く）：左右各30秒','肩の後ろ（腕を胸の前で抱える）：左右各30秒','体幹（うつ伏せで上体を起こすコブラ）：20〜30秒']},
+{wu:['バイク（またはクロストレーナー）：5分。軽い負荷で、もも・お尻を温める','脚の振り子運動（前後・左右）：各10回','自重スクワット：10回','ヒップブリッジ：10回','足首・股関節を回す：各10回'],cd:['もも前（立って足首を持ち、かかとをお尻へ）：左右各30秒','内もも（開脚、またはワイドスクワットの姿勢）：30秒','お尻（仰向けで足首を反対の膝にのせて引き寄せる）：左右各30秒','股関節の前（片膝立ちで腰を前へ）：左右各30秒']},
+{wu:['クロストレーナー（またはバイク）：5分。会話できる軽さで、腕も動かして体を温める','腕回し・肩回し：前後に各10回','肩甲骨寄せ（肘を後ろに引く）：15回','キャット＆カウ：10回','ごく軽いダンベルで肘の曲げ伸ばし：15回'],cd:['胸（壁に手をつき、体をひねる）：左右各30秒','上腕二頭筋（壁に手をつき、手のひらを外へ向ける）：左右各30秒','上腕三頭筋（肘を頭の後ろで引く）：左右各30秒','お腹（うつ伏せで上体を起こす）：20〜30秒']},
+{wu:['バイク（またはクロストレーナー）：5分。軽い負荷で、もも・お尻を温める','脚の振り子運動：各10回','ヒップヒンジ（自重で前傾しお尻を引く）：10回','ヒップブリッジ：10回','キャット＆カウ：10回'],cd:['もも裏（座って片脚を伸ばし前屈）：左右各30秒','お尻（足首を反対の膝にのせて引き寄せる）：左右各30秒','腰（チャイルドポーズ）：30秒','股関節の前（片膝立ち）：左右各30秒']}];
+function stretchHTML(i,k){const t=STR[i];if(!t)return '';return `<details class="card"><summary>${k==='wu'?'ウォームアップ（約10分・有酸素＋動的ストレッチ）':'クールダウン（約5分・息を止めず伸ばす）'}</summary><ul class="st">${t[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p class="sub">痛みのない範囲で行いましょう。</p></details>`}
+const nsets=t=>parseInt((String(t).match(/[×x]\s*(\d+)/)||[])[1])||3;
+const topReps=t=>{const m=String(t).match(/(\d+)(?:\s*[〜~\-ー]\s*(\d+))?\s*[回秒]/);return m?+(m[2]||m[1]):0};
+function prevAll(n){return sorted().map(l=>{const e=l.exercises.find(x=>x.name===n&&x.sets.length);return e?{date:l.date,sets:e.sets}:null}).filter(Boolean)}
+function suggest(n,t){const p=prevOf(n),top=topReps(t);if(!p||!top||p.sets.length<nsets(t))return null;const mw=Math.max(...p.sets.map(s=>s.w));if(mw<=0)return null;
+ if(p.sets.some(s=>s.q===3)||!p.sets.every(s=>s.r>=top&&s.w>=mw))return null;return{w:r1(mw+(n.indexOf('ダンベル')>=0?2:2.5))}}
+function baseW(n){const e=draft.exercises.find(x=>x.name===n)||{sets:[]},sg=suggest(n,e.target);if(sg)return sg.w;const p=prevOf(n);if(p){const m=Math.max(...p.sets.map(s=>s.w));if(m>0)return m}const t=e.sets.map(s=>+s.w).find(v=>v>0);return t||0}
+function wuHTML(n){const p=prevOf(n);
+ if(p&&p.sets.every(s=>s.w===0))return '<dt>ウォームアップセット</dt><dd>自重の種目なので不要です。関節を軽く動かしてから始めましょう。</dd>';
+ const w=baseW(n);if(!w)return '<dt>ウォームアップセット</dt><dd>基準になる重量がまだありません（前回の記録や重量の入力があると表示されます）。</dd>';
+ const st=n.indexOf('ダンベル')>=0?1:2.5,f=x=>Math.max(st,Math.round(x/st)*st);
+ return `<dt>ウォームアップセット（本番 ${w}kg 基準）</dt><dd>${f(w*.4)}kg×10回 → ${f(w*.6)}kg×5回 → ${f(w*.8)}kg×3回 → 本番</dd>`}
+function totals(){let v=0,n=0;draft.exercises.forEach(e=>e.sets.forEach(s=>{if(s.r!==''){n++;v+=(+s.w||0)*(+s.r||0)}}));return{v:r1(v),n}}
+function liveHTML(){const t=totals();return `今日の合計　<b>${t.n}</b>セット／総負荷量 <b>${t.v}</b>kg<small>セット番号をタップ → きつさ記録（緑=余裕／黄=ふつう／赤=限界）</small>`}
+function updLive(){const el=$('#live');if(el)el.innerHTML=liveHTML()}
+function bwAt(d){const b=S.bw||[];let r=null;b.forEach(x=>{if(x.d<=d)r=x});return r?r.w:(b.length?b[b.length-1].w:null)}
+function bannerHTML(){if(S.logs.length<3||Date.now()<(S.snooze||0))return '';const d=S.lastBackup?Math.floor((Date.now()-S.lastBackup)/864e5):null;if(d!==null&&d<30)return '';
+ return `<div class="card warn"><b>${d===null?'まだバックアップがありません':'最後のバックアップから'+d+'日経ちました'}</b><p class="sub">記録はこの端末の中だけに保存されています。書き出しておくと安心です。</p><div class="tb2"><button class="mini" data-a="bkgo">書き出しへ</button><button class="mini" data-a="bksnooze">1週間後に通知</button></div></div>`}
+const bkStatus=()=>S.lastBackup?'最終バックアップ：'+new Date(S.lastBackup).toLocaleDateString('ja-JP'):'まだバックアップしていません';
+let swapEi=0,cal={y:new Date().getFullYear(),m:new Date().getMonth(),sel:''};
+function cands(){const m=new Map();S.menus.forEach(x=>x.exercises.forEach(e=>{if(!m.has(e.name))m.set(e.name,e.target)}));S.logs.forEach(l=>l.exercises.forEach(e=>{if(!m.has(e.name))m.set(e.name,'')}));return[...m]}
+function showSwap(ei){swapEi=ei;const cur=draft.exercises[ei].name,z=$('#zoom');zp=null;
+ z.innerHTML=`<h2 style="color:#fff;margin:0;font-size:17px">「${esc(cur)}」を入れ替え</h2><p style="font-size:12px">今日の記録だけ変わります（メニューはそのまま）</p><div class="pick">${cands().filter(c=>!draft.exercises.some(e=>e.name===c[0])).map(c=>`<button data-a="doswap" data-n="${esc(c[0])}" data-t="${esc(c[1])}">${esc(c[0])}<small>${esc(c[1])}</small></button>`).join('')}<button data-a="doswap" data-n="" data-t="">＋ 新しい種目名を入力</button></div><div class="tb"><button data-a="zclose">キャンセル</button></div>`;z.hidden=false}
+function bwForm(){return `<div class="mr2"><input type="date" id="bwd" value="${today()}"><input type="number" id="bwv" inputmode="decimal" step="0.1" placeholder="体重 kg"><button class="mini" data-a="bwadd">記録</button></div>`}
+function renderBW(ns){const b=S.bw||[],last=b[b.length-1];
+ app.innerHTML=`<div class="card"><label>種目<select id="exSel">${ns.map(n=>`<option${n===chartEx?' selected':''}>${esc(n)}</option>`).join('')}</select></label>${bwForm()}<canvas id="cv" style="margin-top:10px"></canvas><p class="sub">体重（kg）</p></div>`+(b.length?`<div class="sum"><div><b>${last.w}</b><span>最新 kg</span></div><div><b>${(last.w-b[0].w>0?'+':'')+r1(last.w-b[0].w)}</b><span>開始時との差 kg</span></div><div><b>${b.length}</b><span>記録数</span></div></div><div class="card">${b.slice().reverse().map(x=>`<div class="lg">${esc(x.d)}　${x.w}kg<button class="x" style="float:right;height:auto" data-a="bwdel" data-d="${x.d}" aria-label="削除">×</button></div>`).join('')}</div>`:'');
+ drawChart($('#cv'),b.map(x=>({d:x.d,v:x.w})))}
+function calHTML(){const first=new Date(cal.y,cal.m,1),days=new Date(cal.y,cal.m+1,0).getDate(),ym=cal.y+'-'+String(cal.m+1).padStart(2,'0'),by={};
+ S.logs.forEach(l=>{if(String(l.date).slice(0,7)===ym)(by[l.date]=by[l.date]||[]).push(l)});
+ const wk0=new Date();wk0.setDate(wk0.getDate()-6);const wk=new Set(S.logs.filter(l=>l.date>=wk0.getFullYear()+'-'+String(wk0.getMonth()+1).padStart(2,'0')+'-'+String(wk0.getDate()).padStart(2,'0')).map(l=>l.date)).size;
+ let g=['日','月','火','水','木','金','土'].map(x=>`<b>${x}</b>`).join('');for(let i=0;i<first.getDay();i++)g+='<i></i>';
+ for(let d=1;d<=days;d++){const k=ym+'-'+String(d).padStart(2,'0'),ls=by[k];g+=`<button class="cd${ls?' has':''}${k===today()?' td':''}${k===cal.sel?' sel':''}" data-a="calday" data-d="${k}">${d}${ls?'<s>'+((ls[0].menuIdx+1)||'●')+'</s>':''}</button>`}
+ const dl=cal.sel?S.logs.filter(l=>l.date===cal.sel):[];
+ return `<div class="card"><div class="eh"><button class="mini" data-a="calprev">◀</button><h3>${cal.y}年${cal.m+1}月</h3><button class="mini" data-a="calnext">▶</button></div><p class="sub">今月 ${Object.keys(by).length}日／直近7日 ${wk}日トレーニング</p><div class="cal">${g}</div>${dl.map(l=>`<div class="lg"><b>${esc(l.date)} ${esc(l.menu)}</b><small>${l.exercises.map(e=>esc(e.name)).join('、')}</small></div>`).join('')}</div>`}
+function showSummary(l,prs,assumed){const z=$('#zoom');zp=null;
+ z.innerHTML=`<h2 style="color:#fff;margin:0">お疲れさまでした！</h2><div class="sum" style="width:100%;grid-template-columns:1fr 1fr;margin:0"><div><b>${l.vol}</b><span>総負荷量 kg</span></div><div><b>${l.exercises.reduce((a,e)=>a+e.sets.length,0)}</b><span>セット数</span></div><div><b>${l.dur?l.dur+'分':'—'}</b><span>所要時間</span></div><div><b>約${l.kcal}</b><span>消費 kcal（目安）</span></div></div>`+(prs.length?`<p>🏆 自己ベスト更新：${prs.map(esc).join('、')}</p>`:'')+`<p style="font-size:12px;opacity:.8">${assumed?'体重が未登録のため60kgで計算しています。':''}消費カロリーは体重と時間からの概算です。</p><p>次回予定：${esc(S.menus[S.next].name)}</p><div class="tb"><button data-a="zclose">閉じる</button></div>`;z.hidden=false}
+function tipHTML(n){const t=TIPS[n];let h='';
+ if(t)h=[['器具・マシン',t.g],['やり方',t.h],['重さの選び方',t.w],['コツ・注意',t.k]].map(r=>`<dt>${r[0]}</dt><dd>${esc(r[1])}</dd>`).join('');
+ else h='<dd>この種目の解説はまだありません。下のメモに自分用のコツを書けます。</dd>';
+ return `<dl>${h}${wuHTML(n)}</dl><small>痛みを感じたらすぐ中止。マシンの調整が不安なときはジムのスタッフに聞くと確実です。</small><label>ひとこと要点（カードに常に表示）<input type="text" data-q="${esc(n)}" value="${esc((S.cues||{})[n]||'')}" placeholder="${esc(cue(n))}"></label><label style="margin-top:8px">自分用メモ<textarea rows="2" data-n="${esc(n)}" placeholder="マシンの設定・重量の目安など">${esc((S.notes||{})[n]||'')}</textarea></label>`}
 function load(){try{const o=JSON.parse(localStorage.getItem(KEY));if(o&&Array.isArray(o.menus)&&o.menus.length&&Array.isArray(o.logs))return Object.assign(DEF(),o,{settings:Object.assign({auto:true,rest:90},o.settings||{})})}catch(e){}return DEF()}
 let S=load();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('保存できません（容量不足）')}}
@@ -153,19 +277,21 @@ document.addEventListener('pointerdown',unlock,{once:true});
 /* ---------- record ---------- */
 function renderRec(){
  const d=draft;
- let h='<div class="chips">'+S.menus.map((m,i)=>`<button class="chip${i===d.menuIdx?' on':''}" data-a="menu" data-i="${i}"><span class="cn">${i+1}</span><span class="ct">${esc(m.name)}</span>${i===S.next?'<em>次回予定</em>':''}</button>`).join('')+'</div>';
+ let h=bannerHTML()+'<div class="chips">'+S.menus.map((m,i)=>`<button class="chip${i===d.menuIdx?' on':''}" data-a="menu" data-i="${i}"><span class="cn">${i+1}</span><span class="ct">${esc(m.name)}</span>${i===S.next?'<em>次回予定</em>':''}</button>`).join('')+'</div>';
  h+=`<div class="card"><label>トレーニング日<input type="date" id="date" value="${esc(d.date)}"></label><p class="sub">${esc((S.menus[d.menuIdx]||{}).sub||'')}</p></div>`;
+ h+=`<div class="card live" id="live">${liveHTML()}</div>`+stretchHTML(d.menuIdx,'wu');
  d.exercises.forEach((e,ei)=>{
   const p=prevOf(e.name);
-  h+=`<section class="card"><div class="eh"><h3>${esc(e.name)}</h3><span class="tg">${esc(e.target||'')}</span></div>`;
+  h+=`<section class="card"><div class="eh"><h3>${esc(e.name)}<button class="info" data-a="tip" data-e="${ei}">コツ</button><button class="info" data-a="swap" data-e="${ei}">入替</button></h3><span class="tg">${esc(e.target||'')}</span></div>${glance(e.name)}<div class="tip" id="tip${ei}"${openTip.has(e.name)?'':' hidden'}>${tipHTML(e.name)}</div>`;
   h+=p?`<div class="prev"><span>前回 ${md(p.date)}　${esc(fmtSets(p.sets))}</span><button class="mini" data-a="copy" data-e="${ei}">前回値入力</button></div>`:'<div class="prev none">前回の記録なし</div>';
+  {const sg=suggest(e.name,e.target);if(sg)h+=`<div class="sug">↑ 前回は全セット目標達成！今回は ${sg.w}kg に挑戦してみよう（目安）</div>`}
   e.sets.forEach((s,si)=>{
    const ps=p&&(p.sets[si]||p.sets[p.sets.length-1]);
-   h+=`<div class="set${s.done?' done':''}" id="r${ei}_${si}"><span class="sn">${si+1}</span><input inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${esc(s.w)}" placeholder="${ps?ps.w:'kg'}"><u>kg</u><input inputmode="numeric" data-f="r" data-e="${ei}" data-s="${si}" value="${esc(s.r)}" placeholder="${ps?ps.r:'回'}"><u>回</u><button class="ck" data-a="chk" data-e="${ei}" data-s="${si}" aria-label="セット完了">✓</button><button class="x" data-a="delset" data-e="${ei}" data-s="${si}" aria-label="セット削除">×</button></div>`});
+   h+=`<div class="set${s.done?' done':''}" id="r${ei}_${si}"><button class="sn q${s.q||0}" data-a="rpe" data-e="${ei}" data-s="${si}" aria-label="きつさ">${si+1}</button><input inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${esc(s.w)}" placeholder="${ps?ps.w:'kg'}"><u>kg</u><input inputmode="numeric" data-f="r" data-e="${ei}" data-s="${si}" value="${esc(s.r)}" placeholder="${ps?ps.r:'回'}"><u>回</u><button class="ck" data-a="chk" data-e="${ei}" data-s="${si}" aria-label="セット完了">✓</button><button class="x" data-a="delset" data-e="${ei}" data-s="${si}" aria-label="セット削除">×</button></div>`});
   h+=`<button class="add" data-a="addset" data-e="${ei}">＋ セット追加</button></section>`});
- h+=`<div class="card"><label>メモ<textarea id="memo" rows="2" placeholder="体調・気づきなど">${esc(d.memo)}</textarea></label></div><button class="big" data-a="finish">トレーニング完了</button>`;
+ h+=stretchHTML(d.menuIdx,'cd');h+=`<div class="card"><label>メモ<textarea id="memo" rows="2" placeholder="体調・気づきなど">${esc(d.memo)}</textarea></label></div><button class="big" data-a="finish">トレーニング完了</button>`;
  app.innerHTML=h}
-function updRow(ei,si){const s=draft.exercises[ei].sets[si],row=$('#r'+ei+'_'+si);if(!row)return;row.classList.toggle('done',s.done);row.querySelector('[data-f=w]').value=s.w;row.querySelector('[data-f=r]').value=s.r}
+function updRow(ei,si){const s=draft.exercises[ei].sets[si],row=$('#r'+ei+'_'+si);if(!row)return;row.classList.toggle('done',s.done);row.querySelector('[data-f=w]').value=s.w;row.querySelector('[data-f=r]').value=s.r;row.querySelector('.sn').className='sn q'+(s.q||0);updLive()}
 function chk(ei,si){
  const e=draft.exercises[ei],s=e.sets[si];
  if(!s.done){
@@ -173,19 +299,25 @@ function chk(ei,si){
   if(s.w===''&&ps)s.w=String(ps.w);
   if(s.r===''&&ps)s.r=String(ps.r);
   if(s.r===''){toast('回数（秒）を入力してください');return}
-  s.done=true;if(S.settings.auto)tStart(true)
+  s.done=true;if(!draft.t0)draft.t0=Date.now();if(S.settings.auto)tStart(true)
  }else s.done=false;
  saveDraft();updRow(ei,si)}
 function copyPrev(ei){const e=draft.exercises[ei],p=prevOf(e.name);if(!p)return;p.sets.forEach((ps,i)=>{if(!e.sets[i])e.sets.push(blank());e.sets[i].w=String(ps.w);e.sets[i].r=String(ps.r)});saveDraft();renderRec();toast('前回値を入力しました')}
 function finish(){
- const ex=draft.exercises.map(e=>({name:e.name,sets:e.sets.filter(s=>s.r!=='').map(s=>({w:Number(s.w)||0,r:Number(s.r)||0}))})).filter(e=>e.sets.length);
+ const ex=draft.exercises.map(e=>({name:e.name,sets:e.sets.filter(s=>s.r!=='').map(s=>{const o={w:Number(s.w)||0,r:Number(s.r)||0};if(s.q)o.q=s.q;return o})})).filter(e=>e.sets.length);
  if(!ex.length){toast('記録するセットがありません');return}
  if(!confirm('このトレーニングを保存して完了しますか？'))return;
- const mi=draft.menuIdx;
- S.logs.push({id:Date.now(),date:draft.date||today(),menuIdx:mi,menu:S.menus[mi].name,memo:draft.memo,exercises:ex});
- S.next=(mi+1)%S.menus.length;save();
+ const mi=draft.menuIdx,date=draft.date||today(),prs=[];
+ ex.forEach(e=>{const h=prevAll(e.name);if(!h.length)return;const bw=e.sets.every(s=>s.w===0),m=s=>bw?s.r:s.w,m1=s=>bw?s.r:e1(s.w,s.r);
+  const cw=Math.max(...e.sets.map(m)),c1=Math.max(...e.sets.map(m1));let pw=0,p1=0;h.forEach(x=>x.sets.forEach(s=>{pw=Math.max(pw,m(s));p1=Math.max(p1,m1(s))}));
+  if(cw>pw||r1(c1)>r1(p1))prs.push(e.name)});
+ const vol=r1(ex.reduce((a,e)=>a+e.sets.reduce((b,s)=>b+s.w*s.r,0),0)),nset=ex.reduce((a,e)=>a+e.sets.length,0);
+ let dur=null;if(draft.t0){const m=Math.round((Date.now()-draft.t0)/60000);if(m>=1&&m<=240)dur=m}
+ const bwt=bwAt(date),kcal=Math.round(4.5*(bwt||60)*(dur||Math.max(10,nset*3))/60);
+ const log={id:Date.now(),date:date,menuIdx:mi,menu:S.menus[mi].name,memo:draft.memo,exercises:ex,vol:vol,dur:dur,kcal:kcal};
+ S.logs.push(log);S.next=(mi+1)%S.menus.length;save();
  draft=build(S.next);saveDraft();tReset();renderRec();window.scrollTo(0,0);
- toast('保存しました。次回は「'+S.menus[S.next].name+'」')}
+ showSummary(log,prs,bwt==null)}
 
 /* ---------- chart ---------- */
 function names(){const a=[];S.menus.forEach(m=>m.exercises.forEach(e=>a.push(e.name)));S.logs.forEach(l=>l.exercises.forEach(e=>a.push(e.name)));const u=[...new Set(a)];const has=new Set(S.logs.flatMap(l=>l.exercises.map(e=>e.name)));return u.filter(n=>has.has(n))}
@@ -195,9 +327,7 @@ function series(n){const bw=sorted().every(l=>l.exercises.filter(e=>e.name===n).
   pts.push({date:l.date,max:mx,e1:r1(ee),vol:r1(vol),sets:e.sets,memo:l.memo})});
  return{pts,bw}}
 function renderChart(){
- const ns=names();
- if(!ns.length){app.innerHTML='<div class="card empty">まだ記録がありません。<br>トレーニングを完了するとここに推移が表示されます。</div>';return}
- if(!ns.includes(chartEx))chartEx=ns[0];
+ const ns=names().concat(['体重']);if(!ns.includes(chartEx))chartEx=ns[0];if(chartEx==='体重'){renderBW(ns);return}
  const {pts,bw}=series(chartEx),M={max:['最大重量',bw?'最大回数':'最大重量'],e1:['推定1RM','推定1RM'],vol:['総負荷量','総負荷量']};
  const unit=bw?'回/秒':'kg',lab={max:bw?'最大回数':'最大重量',e1:bw?'最大回数':'推定1RM',vol:bw?'総回数':'総負荷量'};
  const bestW=Math.max(...pts.map(p=>p.max)),bestE=Math.max(...pts.map(p=>p.e1));
@@ -213,6 +343,7 @@ function drawChart(cv,pts){
  const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);
  const cs=getComputedStyle(document.documentElement),mut=cs.getPropertyValue('--mut').trim(),acc=cs.getPropertyValue('--acc').trim(),ln=cs.getPropertyValue('--line').trim(),bg=cs.getPropertyValue('--card').trim();
  const L=42,R=16,Tp=14,B=28;
+ if(!pts.length){c.fillStyle=mut;c.font='14px sans-serif';c.textAlign='center';c.fillText('記録がありません',W/2,H/2);return}
  let vs=pts.map(p=>p.v),mn=Math.min(...vs),mx=Math.max(...vs);
  if(mn===mx){mn-=1;mx+=1}else{const pd=(mx-mn)*.15;mn-=pd;mx+=pd}if(mn<0)mn=0;
  const x=i=>pts.length===1?(L+W-R)/2:L+i*(W-L-R)/(pts.length-1),y=v=>Tp+(1-(v-mn)/(mx-mn))*(H-Tp-B);
@@ -235,8 +366,9 @@ function renderEdit(){
 /* ---------- history / backup ---------- */
 function renderHist(){
  const l=sorted().reverse();
- let h=`<div class="card"><h3>バックアップ・書き出し</h3>
- <button class="btn" data-a="expjson">JSONファイルを書き出す</button>
+ let h=calHTML()+`<div class="card"><h3>体重の記録</h3>${bwForm()}<p class="sub">グラフは「推移グラフ」で「体重」を選ぶと見られます。</p></div><div class="card"><h3>バックアップ・書き出し</h3><p class="sub">${bkStatus()}</p>
+ <button class="btn" data-a="expjson">JSONファイルを書き出す（写真なし）</button>
+ <button class="btn" data-a="expjsonp">JSONファイルを書き出す（写真つき）</button>
  <button class="btn" data-a="cpjson">JSONをクリップボードにコピー</button>
  <button class="btn" data-a="expcsv">CSVをダウンロード（UTF-8 BOM付き）</button></div>
  <div class="card"><h3>復元</h3>
@@ -245,26 +377,28 @@ function renderHist(){
  <button class="btn" data-a="restxt">貼り付けた内容から復元</button></div>
  <h2>履歴（${l.length}件）</h2>`;
  if(!l.length)h+='<div class="card empty">まだ履歴がありません。</div>';
- l.forEach(g=>{h+=`<div class="card"><div class="eh"><h3>${esc(g.date)}</h3><span class="tg">${esc(g.menu)}</span></div>${g.exercises.map(e=>`<div class="lg">${esc(e.name)}<small>${esc(fmtSets(e.sets))}</small></div>`).join('')}${g.memo?`<p class="sub">メモ：${esc(g.memo)}</p>`:''}<button class="btn d" data-a="dellog" data-id="${g.id}">この記録を削除</button></div>`});
+ l.forEach(g=>{h+=`<div class="card"><div class="eh"><h3>${esc(g.date)}</h3><span class="tg">${esc(g.menu)}</span></div>${g.exercises.map(e=>`<div class="lg">${esc(e.name)}<small>${esc(fmtSets(e.sets))}</small></div>`).join('')}${g.vol!=null?`<p class="sub">総負荷量 ${g.vol}kg${g.dur?'・'+g.dur+'分':''}${g.kcal?'・約'+g.kcal+'kcal':''}</p>`:''}${g.memo?`<p class="sub">メモ：${esc(g.memo)}</p>`:''}<button class="btn d" data-a="dellog" data-id="${g.id}">この記録を削除</button></div>`});
  app.innerHTML=h}
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
 const stamp=()=>today().replace(/-/g,'');
-const exportObj=()=>JSON.stringify({app:'gymlog',version:1,exported:new Date().toISOString(),menus:S.menus,next:S.next,logs:S.logs,settings:S.settings},null,1);
-function csv(){const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const rows=[['日付','メニュー','種目','セット','重量kg','回数/秒','推定1RM','メモ'].map(q).join(',')];
- sorted().forEach(l=>l.exercises.forEach(e=>e.sets.forEach((s,i)=>rows.push([l.date,l.menu,e.name,i+1,s.w,s.r,r1(e1(s.w,s.r)),l.memo].map(q).join(',')))));
+const exportObj=()=>JSON.stringify({app:'gymlog',version:1,exported:new Date().toISOString(),menus:S.menus,next:S.next,logs:S.logs,notes:S.notes||{},cues:S.cues||{},bw:S.bw||[],settings:S.settings},null,1);
+function csv(){const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const rows=[['日付','メニュー','種目','セット','重量kg','回数/秒','推定1RM','メモ','きつさ'].map(q).join(',')];
+ sorted().forEach(l=>l.exercises.forEach(e=>e.sets.forEach((s,i)=>rows.push([l.date,l.menu,e.name,i+1,s.w,s.r,r1(e1(s.w,s.r)),l.memo,['','余裕','ふつう','限界'][s.q||0]].map(q).join(',')))));
  return '\ufeff'+rows.join('\r\n')}
 function copyText(t){if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(t);return new Promise((ok,ng)=>{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();try{document.execCommand('copy')?ok():ng()}catch(e){ng(e)}a.remove()})}
 function restore(txt){
  let o;try{o=JSON.parse(txt)}catch(e){toast('JSONの形式が正しくありません');return}
  if(!o||!Array.isArray(o.menus)||!o.menus.length||!Array.isArray(o.logs)){toast('このアプリのバックアップではありません');return}
  if(!confirm('現在のデータを上書きして復元します。よろしいですか？'))return;
- S=Object.assign(DEF(),{menus:o.menus,next:Math.min(Math.max(+o.next||0,0),o.menus.length-1),logs:o.logs,settings:Object.assign({auto:true,rest:90},o.settings||{})});
- save();draft=build(S.next);saveDraft();T.dur=S.settings.rest;tReset();render();toast('復元しました')}
+ S=Object.assign(DEF(),{menus:o.menus,next:Math.min(Math.max(+o.next||0,0),o.menus.length-1),logs:o.logs,notes:(o.notes&&typeof o.notes==='object')?o.notes:{},cues:(o.cues&&typeof o.cues==='object')?o.cues:{},bw:Array.isArray(o.bw)?o.bw:[],lastBackup:Date.now(),settings:Object.assign({auto:true,rest:90},o.settings||{})});
+ save();draft=build(S.next);saveDraft();T.dur=S.settings.rest;tReset();render();toast('復元しました');if(Array.isArray(o.photos))dbClear().then(()=>Promise.all(o.photos.map(dbPut))).then(loadPhotos).then(()=>{if(tab==='rec')renderRec()}).catch(()=>toast('写真の復元に失敗しました'))}
 
 /* ---------- router / events ---------- */
 function render(){
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
- ({rec:renderRec,chart:renderChart,edit:renderEdit,hist:renderHist})[tab]()}
+ ({rec:renderRec,chart:renderChart,edit:renderEdit,hist:renderHist})[tab]();updFab()}
+function updFab(){const y=window.scrollY,mx=document.documentElement.scrollHeight-window.innerHeight;$('#fu').classList.toggle('off',y<150);$('#fd').classList.toggle('off',mx-y<150)}
+window.addEventListener('scroll',updFab,{passive:true});
 function showTab(t){if(t==='rec'&&!dirty(draft)){draft=build(S.next);saveDraft()}tab=t;render();window.scrollTo(0,0)}
 document.addEventListener('click',ev=>{
  const b=ev.target.closest('[data-a]');if(!b)return;
@@ -275,6 +409,25 @@ document.addEventListener('click',ev=>{
   case 'trs':tReset();break;
   case 'pre':T.dur=+D.s;S.settings.rest=T.dur;save();if(!T.run)T.left=T.dur;else{T.left=T.dur;T.end=Date.now()+T.dur*1000}tShow();break;
   case 'menu':{const i=+D.i;if(i===draft.menuIdx)break;if(dirty(draft)&&!confirm('入力中の内容は破棄されます。メニューを切り替えますか？'))break;draft=build(i);saveDraft();renderRec();break}
+  case 'tip':{const n=draft.exercises[ei].name,p=$('#tip'+ei);if(openTip.has(n)){openTip.delete(n);p.hidden=true}else{openTip.add(n);p.hidden=false}break}
+  case 'gotop':window.scrollTo({top:0,behavior:'smooth'});break;
+  case 'gobot':window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'});break;
+  case 'rpe':{const x=draft.exercises[ei].sets[si];x.q=((x.q||0)+1)%4;saveDraft();updRow(ei,si);break}
+  case 'swap':showSwap(ei);break;
+  case 'doswap':{let n=D.n;if(!n){n=(prompt('種目名を入力')||'').trim();if(!n)break}const cur=draft.exercises[swapEi];if(cur.sets.some(x=>x.w!==''||x.r!==''||x.done)&&!confirm('入力済みの内容は破棄されます。入れ替えますか？'))break;const t=D.t||'10回×3';draft.exercises[swapEi]={name:n,target:t,sets:Array.from({length:nsets(t)},blank)};saveDraft();$('#zoom').hidden=true;renderRec();break}
+  case 'calprev':cal.m--;if(cal.m<0){cal.m=11;cal.y--}cal.sel='';renderHist();break;
+  case 'calnext':cal.m++;if(cal.m>11){cal.m=0;cal.y++}cal.sel='';renderHist();break;
+  case 'calday':cal.sel=cal.sel===D.d?'':D.d;renderHist();break;
+  case 'bwadd':{const v=parseFloat($('#bwv').value),d=$('#bwd').value||today();if(!(v>20&&v<300)){toast('体重を入力してください（kg）');break}S.bw=(S.bw||[]).filter(x=>x.d!==d).concat({d:d,w:r1(v)}).sort((a,b)=>a.d<b.d?-1:1);save();toast('体重を記録しました');tab==='chart'?renderChart():renderHist();break}
+  case 'bwdel':if(confirm('この体重記録を削除しますか？')){S.bw=S.bw.filter(x=>x.d!==D.d);save();tab==='chart'?renderChart():renderHist()}break;
+  case 'bkgo':showTab('hist');break;
+  case 'bksnooze':S.snooze=Date.now()+7*864e5;save();renderRec();break;
+  case 'addph':phName=D.n;$('#ph').click();break;
+  case 'zoom':showZoom(D.n,D.id);break;
+  case 'zclose':$('#zoom').hidden=true;break;
+  case 'zcap':{if(!zp)break;const p=zp,c=prompt('ひとこと説明',p.cap||'');if(c===null)break;p.cap=c;dbPut(p).then(loadPhotos).then(()=>{showZoom(p.name,p.id);if(tab==='rec')renderRec()});break}
+  case 'zdel':{if(!zp||!confirm('この写真を削除しますか？'))break;dbDel(zp.id).then(loadPhotos).then(()=>{$('#zoom').hidden=true;if(tab==='rec')renderRec()});break}
+  case 'expjsonp':{const o=JSON.parse(exportObj());o.photos=Object.values(PH).flat();dl('gymlog-photos-'+stamp()+'.json',JSON.stringify(o),'application/json');S.lastBackup=Date.now();save();toast('写真つきで書き出しました');break}
   case 'chk':chk(ei,si);break;
   case 'copy':copyPrev(ei);break;
   case 'addset':draft.exercises[ei].sets.push(blank());saveDraft();renderRec();break;
@@ -283,8 +436,8 @@ document.addEventListener('click',ev=>{
   case 'metric':chartM=D.m;renderChart();break;
   case 'addex':S.menus[mi].exercises.push(X('新しい種目','10回×3'));save();renderEdit();break;
   case 'delex':if(confirm('この種目を削除しますか？')){S.menus[mi].exercises.splice(ei,1);save();renderEdit()}break;
-  case 'expjson':dl('gymlog-'+stamp()+'.json',exportObj(),'application/json');toast('JSONを書き出しました');break;
-  case 'cpjson':copyText(exportObj()).then(()=>toast('コピーしました')).catch(()=>toast('コピーに失敗しました'));break;
+  case 'expjson':dl('gymlog-'+stamp()+'.json',exportObj(),'application/json');S.lastBackup=Date.now();save();toast('JSONを書き出しました');break;
+  case 'cpjson':copyText(exportObj()).then(()=>{S.lastBackup=Date.now();save();toast('コピーしました')}).catch(()=>toast('コピーに失敗しました'));break;
   case 'expcsv':dl('gymlog-'+stamp()+'.csv',csv(),'text/csv;charset=utf-8');toast('CSVをダウンロードしました');break;
   case 'pickfile':$('#file').click();break;
   case 'restxt':restore($('#paste').value.trim());break;
@@ -295,7 +448,9 @@ document.addEventListener('input',ev=>{
  if(t.id==='date'){draft.date=t.value;saveDraft()}
  else if(t.id==='memo'){draft.memo=t.value;saveDraft()}
  else if(t.id==='tauto'){S.settings.auto=t.checked;save()}
- else if(D.f==='w'||D.f==='r'){draft.exercises[+D.e].sets[+D.s][D.f]=t.value;saveDraft()}
+ else if(D.q!==undefined){S.cues=S.cues||{};S.cues[D.q]=t.value;save()}
+ else if(D.n!==undefined){S.notes=S.notes||{};S.notes[D.n]=t.value;save()}
+ else if(D.f==='w'||D.f==='r'){draft.exercises[+D.e].sets[+D.s][D.f]=t.value;if(!draft.t0)draft.t0=Date.now();saveDraft();updLive()}
  else if(D.m!==undefined&&D.f){const m=S.menus[+D.m];if(D.f==='name'||D.f==='sub')m[D.f]=t.value;else if(D.f==='ename')m.exercises[+D.e].name=t.value;else if(D.f==='target')m.exercises[+D.e].target=t.value;save()}
 });
 document.addEventListener('change',ev=>{
@@ -303,10 +458,11 @@ document.addEventListener('change',ev=>{
  if(t.id==='exSel'){chartEx=t.value;renderChart()}
  else if(t.id==='nextSel'){S.next=+t.value;save();toast('次回予定：'+S.menus[S.next].name)}
  else if(t.id==='tauto'){S.settings.auto=t.checked;save()}
+ else if(t.id==='ph'&&t.files[0]){const f=t.files[0],n=phName;t.value='';shrink(f).then(d=>{const cap=prompt('ひとこと説明（例：スタート位置、パッドの高さ。空欄でもOK）','')||'';return dbPut({id:Date.now()+'_'+Math.random().toString(36).slice(2,6),name:n,data:d,cap:cap,t:Date.now()})}).then(loadPhotos).then(()=>{if(tab==='rec')renderRec();toast('写真を追加しました')}).catch(()=>toast('写真を追加できませんでした'))}
  else if(t.id==='file'&&t.files[0]){const r=new FileReader();r.onload=()=>restore(String(r.result));r.readAsText(t.files[0]);t.value=''}
 });
 window.addEventListener('resize',()=>{if(tab==='chart')renderChart()});
-tShow();render();
+tShow();loadPhotos().then(render,render);
 </script>
 </body>
 </html>
